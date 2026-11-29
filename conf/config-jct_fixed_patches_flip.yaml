@@ -61,6 +61,8 @@ fixed_patch_flip_probability: 0.5
 fixed_patch_flip_axes: [0]
 
 # ---------- 7. 每轮拟合评估与模型选择 ----------
+sample_steps: 50
+sample_method: heun
 # 不是独立验证：每轮评估同一批未翻转的原始训练 patch。
 evaluate: false
 task: all
