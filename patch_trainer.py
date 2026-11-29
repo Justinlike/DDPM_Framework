@@ -26,7 +26,7 @@ from pathlib import Path
 
 import torch
 import torchio as tio
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import ConcatDataset, DataLoader, Dataset
 from tqdm.auto import tqdm
 
 from data.build import collate_fn
@@ -92,6 +92,9 @@ class Trainer(BaseTrainer):
         train_dataset = self.train_loader.dataset
         self.valid_subjects = self.valid_loader.dataset.dataset
         self.overfit_one_patch = bool(self.cfg.get("overfit_one_patch", False))
+        self.train_sampling = self.cfg.get("train_sampling", "random")
+        if self.train_sampling not in {"random", "grid"}:
+            raise ValueError("train_sampling must be random or grid")
         self.train_eval_patches = []
         training_subjects = train_dataset.dataset
         if not self.overfit_one_patch and not self.is_latent:
@@ -125,7 +128,7 @@ class Trainer(BaseTrainer):
                 f"Train IDs: {[str(x['ID']) for x in selected_train]}; "
                 f"validation IDs: {[str(x['ID']) for x in selected_valid]}; "
                 f"fixed train-eval patches: {len(self.train_eval_patches)}; "
-                "random crop training with resize/normalization only, no RandomFlip"
+                f"{self.train_sampling} crop training with resize/normalization only, no RandomFlip"
             )
         if self.overfit_one_patch:
             if self.is_latent:
@@ -190,6 +193,27 @@ class Trainer(BaseTrainer):
             )
         elif self.is_latent:
             patch_dataset = train_dataset
+        elif self.train_sampling == "grid":
+            # Cache preprocessed subjects, not copies of every overlapping patch.
+            # This small-cohort experiment keeps the selected volumes in CPU RAM.
+            overlap = tuple(self.cfg.get("train_patch_overlap", [0, 0, 4]))
+            grids = []
+            manifest = []
+            for subject in training_subjects:
+                grid = tio.GridSampler(
+                    subject, patch_size=tuple(self.cfg.resolution), patch_overlap=overlap
+                )
+                grids.append(grid)
+                manifest.append({"subject_id": str(subject["ID"]),
+                                 "patch_count": len(grid),
+                                 "locations": grid.locations.tolist()})
+                self.logger.info(f"Training grid: subject={subject['ID']}, patches={len(grid)}")
+            if not grids:
+                raise ValueError("Grid training requires at least one subject")
+            patch_dataset = ConcatDataset(grids)
+            folder = Path(self.cfg.output_dir) / self.cfg.job_name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "train_grid_manifest.json").write_text(json.dumps(manifest, indent=2))
         else:
             samples = int(self.cfg.get("train_patches_per_subject", 16))
             if samples < 1:
@@ -208,7 +232,7 @@ class Trainer(BaseTrainer):
         loader = DataLoader(
             patch_dataset,
             batch_size=self.cfg.train_batch_size,
-            shuffle=self.is_latent or self.overfit_one_patch,
+            shuffle=self.is_latent or self.overfit_one_patch or self.train_sampling == "grid",
             num_workers=0,
             drop_last=False,
             collate_fn=collate_fn,

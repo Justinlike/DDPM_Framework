@@ -1,0 +1,60 @@
+# 完整网格训练：z每4层取8层；固定位置、打乱顺序、无翻转。
+# main.py: from patch_trainer import Trainer
+
+# 实验与日志
+seed: 1337
+job_name: jct_grid_z_no_flip
+output_dir: output
+report_to: wandb
+wandb_project: ddpm_ct
+wandb_entity: justinji_2545-shenzhen-university
+
+# 模型与优化器（与随机裁剪实验保持一致）
+model: jct
+criterion: in
+optimizer: adamw
+lr: 4.0e-5
+weight_decay: 0.01
+mixed_precision: bf16
+freeze_modules: null
+use_ema: false
+excluding_modules: null
+prediction_type: sample
+
+# 必须与随机裁剪实验加载同一个、未被覆盖的checkpoint。
+resume: /data/jzk/DDPM_Framework/output/jct_multi_subject_fixed_patches/checkpoint/checkpoint-last.ckpt
+lr_scheduler: constant_with_warmup
+num_warmup_steps: 0
+gradient_accumulation_steps: 1
+# 不设置num_train_epochs：自动按3000次新增更新向上取整到完整epoch。
+# 实际步数可能略超3000，比较时对齐最接近的更新次数。
+max_train_steps: 3000
+
+# 数据
+base_data_dir: /data/jzk/CT/data_5
+dataset_name: ct3d
+data_range: m11
+resolution: [256, 256, 8]
+train_batch_size: 2
+test_batch_size: 1
+num_workers: 16
+train_subject_ids: ["011476", "011622", "012137"]
+valid_subject_ids: ["964581"]
+
+# 网格训练：每轮每个网格patch使用一次，NCCT/CCTA同步裁剪。
+overfit_one_patch: false
+train_sampling: grid
+train_patch_overlap: [0, 0, 4]
+# 保持与随机裁剪实验相同的固定训练评估位置（仍按无重叠网格编号）。
+train_eval_patch_indices: [0, 2, 4, 6]
+
+# 每轮评估（验证网格不变，patch_overlap=0；训练重叠不影响验证）
+evaluate: false
+task: all
+metrics: [mse, psnr, ssim]
+compare: max
+monitor: psnr
+sample_steps: 50
+sample_method: heun
+visual: false
+nrow: 6
