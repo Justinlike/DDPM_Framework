@@ -23,7 +23,7 @@ from pathlib import Path
 
 import torch
 import torchio as tio
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 from tqdm.auto import tqdm
 
 from data.build import collate_fn
@@ -44,6 +44,35 @@ def select_subjects(subjects, ids, label):
     if missing:
         raise ValueError(f"{label}: missing subject IDs {sorted(missing)}")
     return [by_id[value] for value in wanted]
+
+
+class FixedPatchDataset(Dataset):
+    """Cache immutable CHWD pairs; sample paired spatial flips on each access."""
+
+    def __init__(self, pairs, repeats, flip_probability=0.0, flip_axes=(0,), seed=None):
+        self.pairs = pairs
+        self.repeats = repeats
+        self.flip_probability = float(flip_probability)
+        self.flip_axes = tuple(int(axis) for axis in flip_axes)
+        if not 0 <= self.flip_probability <= 1:
+            raise ValueError("fixed_patch_flip_probability must be between 0 and 1")
+        if (not self.flip_axes or len(set(self.flip_axes)) != len(self.flip_axes)
+                or any(axis not in (0, 1, 2) for axis in self.flip_axes)):
+            raise ValueError("fixed_patch_flip_axes must contain unique spatial axes from [0,1,2]")
+        # Separate random stream from model time sampling and validation.
+        self.rng = random.Random(seed)
+
+    def __len__(self):
+        return len(self.pairs) * self.repeats
+
+    def __getitem__(self, index):
+        pair = self.pairs[index % len(self.pairs)]
+        # Spatial H,W,D axes map to tensor dimensions 1,2,3 (never channel).
+        dims = [axis + 1 for axis in self.flip_axes
+                if self.rng.random() < self.flip_probability]
+        # Never mutate cached originals: evaluation always uses unflipped data.
+        return {key: torch.flip(value, dims) if dims else value.clone()
+                for key, value in pair.items()}
 
 
 class Trainer(BaseTrainer):
@@ -140,11 +169,17 @@ class Trainer(BaseTrainer):
             (debug_dir / "fixed_patch_manifest.json").write_text(
                 json.dumps(self.fixed_patch_metadata, indent=2)
             )
-            # Each cached pair is used repeats times per epoch; no augmentation.
-            patch_dataset = pairs * repeats
+            patch_dataset = FixedPatchDataset(
+                pairs, repeats,
+                flip_probability=self.cfg.get("fixed_patch_flip_probability", 0.0),
+                flip_axes=self.cfg.get("fixed_patch_flip_axes", [0]),
+                seed=self.cfg.seed,
+            )
             self.logger.info(
                 f"Fixed-patch fitting: {len(pairs)} patches, {repeats} repeats EACH. "
-                "Evaluation uses these SAME training patches, not held-out data."
+                f"Paired flip probability per axis={patch_dataset.flip_probability}, "
+                f"spatial axes={patch_dataset.flip_axes}. "
+                "Evaluation uses the ORIGINAL unflipped training patches, not held-out data."
             )
         elif self.is_latent:
             patch_dataset = train_dataset
