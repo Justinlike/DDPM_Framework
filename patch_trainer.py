@@ -8,7 +8,10 @@ Optional config:
     train_patches_per_subject: 16
 
 Each epoch consumes every subject's sampled training patches (resampled next
- epoch). Validation visits every subject with a deterministic spatial grid.
+ epoch). Random-patch CT3D training uses resize and normalization WITHOUT flips.
+ With resolution [256,256,8], resized volumes have the same H/W as the patch,
+ so UniformSampler varies only the depth start and takes 8 consecutive slices.
+ Validation visits every subject with a deterministic spatial grid.
 Reported metrics aggregate PATCH predictions, not reconstructed whole volumes;
 edge patches may overlap when the volume size is not divisible by patch size.
 validation_steps/validation_start_steps/save_step_freq are replaced by epoch-end
@@ -103,7 +106,10 @@ class Trainer(BaseTrainer):
             if overlap:
                 raise ValueError(f"Training/validation subject IDs overlap: {sorted(overlap)}")
             transforms = data_transform_3d()
-            training_subjects = tio.SubjectsDataset(selected_train, transform=transforms["train"])
+            # Rebuild from raw subjects, bypassing the original loader's RandomFlip.
+            # "test" selects deterministic preprocessing, NOT the test data split.
+            # Paired random crop locations are still supplied by UniformSampler.
+            training_subjects = tio.SubjectsDataset(selected_train, transform=transforms["test"])
             self.valid_subjects = tio.SubjectsDataset(selected_valid, transform=transforms["test"])
             indices = [int(i) for i in self.cfg.get("train_eval_patch_indices", [])]
             if len(set(indices)) != len(indices):
@@ -118,7 +124,8 @@ class Trainer(BaseTrainer):
             self.logger.info(
                 f"Train IDs: {[str(x['ID']) for x in selected_train]}; "
                 f"validation IDs: {[str(x['ID']) for x in selected_valid]}; "
-                f"fixed train-eval patches: {len(self.train_eval_patches)}"
+                f"fixed train-eval patches: {len(self.train_eval_patches)}; "
+                "random crop training with resize/normalization only, no RandomFlip"
             )
         if self.overfit_one_patch:
             if self.is_latent:
