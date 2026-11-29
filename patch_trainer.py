@@ -94,44 +94,52 @@ class Trainer(BaseTrainer):
         if self.overfit_one_patch:
             if self.is_latent:
                 raise ValueError("overfit_one_patch currently supports image-space ct3d only")
-            # Select by stable subject ID, not the filesystem's listing order.
-            subject_id = str(self.cfg.fixed_subject_id)
-            subjects = [s for s in train_dataset.subjects if str(s["ID"]) == subject_id]
-            if len(subjects) != 1:
-                raise ValueError(f"Expected one training subject with ID {subject_id}, found {len(subjects)}")
-            # Use deterministic preprocessing: no training RandomFlip.
-            subject = tio.SubjectsDataset(
-                subjects, transform=data_transform_3d()["test"]
-            )[0]
-            grid = tio.GridSampler(subject, patch_size=tuple(self.cfg.resolution), patch_overlap=0)
-            self.fixed_patch_indices = [int(i) for i in self.cfg.get(
-                "fixed_patch_indices", [self.cfg.get("fixed_patch_index", 0)]
-            )]
-            if not self.fixed_patch_indices or len(set(self.fixed_patch_indices)) != len(self.fixed_patch_indices):
-                raise ValueError("fixed_patch_indices must be nonempty and contain no duplicates")
-            if any(i < 0 or i >= len(grid) for i in self.fixed_patch_indices):
-                raise ValueError(f"fixed_patch_indices must be in [0, {len(grid) - 1}]")
+            selections = self.cfg.get("fixed_subject_patches")
+            self.multi_fixed_subjects = selections is not None
+            if selections is None:
+                selections = [{"subject_id": str(self.cfg.fixed_subject_id),
+                               "indices": self.cfg.get("fixed_patch_indices", [self.cfg.get("fixed_patch_index", 0)])}]
+            ids = [str(entry["subject_id"]) for entry in selections]
+            subjects = select_subjects(train_dataset.subjects, ids, "fixed_subject_patches")
             repeats = int(self.cfg.get("fixed_patch_repeats", 100))
             if repeats < 1:
                 raise ValueError("fixed_patch_repeats must be positive")
             self.valid_subjects = []
+            self.fixed_patch_indices = []
+            self.fixed_patch_metadata = []
             pairs = []
             debug_dir = Path(self.cfg.output_dir) / self.cfg.job_name
             debug_dir.mkdir(parents=True, exist_ok=True)
-            for patch_index in self.fixed_patch_indices:
-                fixed_patch = grid[patch_index]
-                pair = {key: fixed_patch[key].data.clone() for key in ("imgs", "labels")}
-                pairs.append(pair)
-                self.valid_subjects.append(fixed_patch)
-                filename = ("fixed_patch.pt" if len(self.fixed_patch_indices) == 1
-                            else f"fixed_patch-{patch_index:03d}.pt")
-                torch.save({**pair, "subject_id": subject_id,
-                            "location": fixed_patch[tio.LOCATION],
-                            "patch_index": patch_index}, debug_dir / filename)
-                self.logger.info(
-                    f"Fixed training patch: subject={subject_id}, grid index={patch_index}, "
-                    f"location={fixed_patch[tio.LOCATION].tolist()}"
-                )
+            deterministic = tio.SubjectsDataset(subjects, transform=data_transform_3d()["test"])
+            for entry, subject in zip(selections, deterministic):
+                subject_id = str(entry["subject_id"])
+                grid = tio.GridSampler(subject, patch_size=tuple(self.cfg.resolution), patch_overlap=0)
+                indices = [int(i) for i in entry["indices"]]
+                if not indices or len(set(indices)) != len(indices):
+                    raise ValueError(f"{subject_id}: indices must be nonempty and unique")
+                if any(i < 0 or i >= len(grid) for i in indices):
+                    raise ValueError(f"{subject_id}: indices must be in [0, {len(grid)-1}]")
+                for patch_index in indices:
+                    fixed_patch = grid[patch_index]
+                    pair = {key: fixed_patch[key].data.clone() for key in ("imgs", "labels")}
+                    pairs.append(pair)
+                    self.valid_subjects.append(fixed_patch)
+                    self.fixed_patch_indices.append(patch_index)
+                    metadata = dict(subject_id=subject_id, patch_index=patch_index,
+                                    location=fixed_patch[tio.LOCATION].tolist())
+                    self.fixed_patch_metadata.append(metadata)
+                    if self.multi_fixed_subjects:
+                        folder = debug_dir / "fixed_patches" / subject_id
+                        filename = f"patch-{patch_index:03d}.pt"
+                    else:
+                        folder = debug_dir
+                        filename = "fixed_patch.pt" if len(indices) == 1 else f"fixed_patch-{patch_index:03d}.pt"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    torch.save({**pair, **metadata}, folder / filename)
+                    self.logger.info(f"Fixed training patch: {metadata}")
+            (debug_dir / "fixed_patch_manifest.json").write_text(
+                json.dumps(self.fixed_patch_metadata, indent=2)
+            )
             # Each cached pair is used repeats times per epoch; no augmentation.
             patch_dataset = pairs * repeats
             self.logger.info(
@@ -262,6 +270,7 @@ class Trainer(BaseTrainer):
         metrics = build_metric(self.cfg, torch.device("cpu"))
         patches = 0
         patch_logs = {}
+        subject_metrics = {}
         for subject_index, subject in enumerate(tqdm(
             subjects, desc=f"Evaluate {prefix}",
         )):
@@ -285,17 +294,27 @@ class Trainer(BaseTrainer):
                 prediction, target = self.postprocess(batch, output)
                 metrics.update(prediction, target)
                 if self.overfit_one_patch:
-                    patch_index = self.fixed_patch_indices[subject_index]
+                    metadata = self.fixed_patch_metadata[subject_index]
+                    patch_index = metadata["patch_index"]
+                    subject_id = metadata["subject_id"]
+                    if subject_id not in subject_metrics:
+                        subject_metrics[subject_id] = build_metric(self.cfg, torch.device("cpu"))
+                    subject_metrics[subject_id].update(prediction, target)
+                    patch_prefix = (f"overfit_patch/{subject_id}/patch_{patch_index:03d}"
+                                    if self.multi_fixed_subjects else f"overfit_patch/patch_{patch_index:03d}")
                     patch_metrics = build_metric(self.cfg, torch.device("cpu"))
                     patch_metrics.update(prediction, target)
                     scores = patch_metrics.compute()
-                    patch_logs.update({f"overfit_patch/patch_{patch_index:03d}/{key}": value
+                    patch_logs.update({f"{patch_prefix}/{key}": value
                                        for key, value in scores.items()})
-                    self.logger.info(f"Fixed patch {patch_index}: {scores}")
-                    self._save_fixed_patch_images(batch, prediction, target, step, patch_index)
-                    destination = self._fixed_patch_image_dir(step, patch_index)
-                    (destination / "metrics.json").write_text(json.dumps(scores, indent=2))
+                    self.logger.info(f"Fixed patch {subject_id}/{patch_index}: {scores}")
+                    self._save_fixed_patch_images(batch, prediction, target, step, patch_index, subject_id)
+                    destination = self._fixed_patch_image_dir(step, patch_index, subject_id)
+                    (destination / "metrics.json").write_text(json.dumps({**metadata, **scores}, indent=2))
                 patches += batch["imgs"].shape[0]
+        for subject_id, accumulator in subject_metrics.items():
+            patch_logs.update({f"overfit_subject/{subject_id}/{key}": value
+                               for key, value in accumulator.compute().items()})
         results = metrics.compute()
         logged = {f"{prefix}/{key}": value for key, value in results.items()}
         if prefix == "val":
@@ -303,7 +322,7 @@ class Trainer(BaseTrainer):
         destination = Path(self.cfg.output_dir) / self.cfg.job_name / "evaluation_metrics"
         destination.mkdir(parents=True, exist_ok=True)
         (destination / f"{prefix}-step-{step:06d}.json").write_text(
-            json.dumps({"step": step, "patch_count": patches, "metrics": results}, indent=2)
+            json.dumps({"step": step, "patch_count": patches, "metrics": results, "details": patch_logs}, indent=2)
         )
         logged.update(patch_logs)
         self.accelerator.log(logged, step=step)
@@ -311,18 +330,20 @@ class Trainer(BaseTrainer):
         self.model.train()
         return results
 
-    def _fixed_patch_image_dir(self, step, patch_index):
+    def _fixed_patch_image_dir(self, step, patch_index, subject_id=None):
         destination = (Path(self.cfg.output_dir) / self.cfg.job_name
                        / "fixed_patch_visuals" / f"step-{step:06d}")
+        if self.multi_fixed_subjects:
+            return destination / subject_id / f"patch-{patch_index:03d}"
         if len(self.fixed_patch_indices) > 1:
             destination = destination / f"patch-{patch_index:03d}"
         return destination
 
-    def _save_fixed_patch_images(self, batch, prediction, target, step, patch_index):
+    def _save_fixed_patch_images(self, batch, prediction, target, step, patch_index, subject_id=None):
         """Save every depth slice with fixed intensity/error scales across epochs."""
         from PIL import Image, ImageDraw
 
-        destination = self._fixed_patch_image_dir(step, patch_index)
+        destination = self._fixed_patch_image_dir(step, patch_index, subject_id)
         destination.mkdir(parents=True, exist_ok=True)
         # Dataset inputs are [0,1]; postprocess outputs follow model_range.
         ncct = batch["imgs"][0].detach().cpu().float()
