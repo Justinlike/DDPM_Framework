@@ -33,6 +33,19 @@ from tools.save_model import save_model
 from trainer import Trainer as BaseTrainer
 
 
+def select_subjects(subjects, ids, label):
+    if ids is None:
+        return list(subjects)
+    wanted = [str(value) for value in ids]
+    if not wanted or len(set(wanted)) != len(wanted):
+        raise ValueError(f"{label} must be nonempty and have no duplicate IDs")
+    by_id = {str(subject["ID"]): subject for subject in subjects}
+    missing = set(wanted) - by_id.keys()
+    if missing:
+        raise ValueError(f"{label}: missing subject IDs {sorted(missing)}")
+    return [by_id[value] for value in wanted]
+
+
 class Trainer(BaseTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -47,6 +60,37 @@ class Trainer(BaseTrainer):
         train_dataset = self.train_loader.dataset
         self.valid_subjects = self.valid_loader.dataset.dataset
         self.overfit_one_patch = bool(self.cfg.get("overfit_one_patch", False))
+        self.train_eval_patches = []
+        training_subjects = train_dataset.dataset
+        if not self.overfit_one_patch and not self.is_latent:
+            selected_train = select_subjects(
+                train_dataset.subjects, self.cfg.get("train_subject_ids"), "train_subject_ids"
+            )
+            selected_valid = select_subjects(
+                self.valid_loader.dataset.subjects,
+                self.cfg.get("valid_subject_ids"), "valid_subject_ids"
+            )
+            overlap = {str(x["ID"]) for x in selected_train} & {str(x["ID"]) for x in selected_valid}
+            if overlap:
+                raise ValueError(f"Training/validation subject IDs overlap: {sorted(overlap)}")
+            transforms = data_transform_3d()
+            training_subjects = tio.SubjectsDataset(selected_train, transform=transforms["train"])
+            self.valid_subjects = tio.SubjectsDataset(selected_valid, transform=transforms["test"])
+            indices = [int(i) for i in self.cfg.get("train_eval_patch_indices", [])]
+            if len(set(indices)) != len(indices):
+                raise ValueError("train_eval_patch_indices contains duplicates")
+            if indices:
+                for subject in tio.SubjectsDataset(selected_train, transform=transforms["test"]):
+                    grid = tio.GridSampler(subject, patch_size=tuple(self.cfg.resolution), patch_overlap=0)
+                    for index in indices:
+                        if not 0 <= index < len(grid):
+                            raise ValueError(f"Subject {subject['ID']}: patch {index} outside 0..{len(grid)-1}")
+                        self.train_eval_patches.append(grid[index])
+            self.logger.info(
+                f"Train IDs: {[str(x['ID']) for x in selected_train]}; "
+                f"validation IDs: {[str(x['ID']) for x in selected_valid]}; "
+                f"fixed train-eval patches: {len(self.train_eval_patches)}"
+            )
         if self.overfit_one_patch:
             if self.is_latent:
                 raise ValueError("overfit_one_patch currently supports image-space ct3d only")
@@ -101,7 +145,7 @@ class Trainer(BaseTrainer):
             if samples < 1:
                 raise ValueError("train_patches_per_subject must be positive")
             patch_dataset = tio.Queue(
-                train_dataset.dataset,
+                training_subjects,
                 max_length=16,
                 samples_per_volume=samples,
                 sampler=tio.UniformSampler(tuple(self.cfg.resolution)),
@@ -205,18 +249,23 @@ class Trainer(BaseTrainer):
             loss_scaler=self.lr_scheduler, epoch_name=name,
         )
 
-    @torch.no_grad()
     def evaluate(self, step):
+        if self.train_eval_patches:
+            self._evaluate_subset(step, self.train_eval_patches, "train_eval", cached=True)
+        return self._evaluate_subset(step, self.valid_subjects,
+                                     "overfit_patch" if self.overfit_one_patch else "val")
+
+    @torch.no_grad()
+    def _evaluate_subset(self, step, subjects, prefix, cached=False):
         self.model.eval()
         # postprocess returns CPU tensors, so metric states must also be on CPU.
         metrics = build_metric(self.cfg, torch.device("cpu"))
         patches = 0
         patch_logs = {}
         for subject_index, subject in enumerate(tqdm(
-            self.valid_subjects,
-            desc="Evaluate fixed training patches" if self.overfit_one_patch else "Validate subjects",
+            subjects, desc=f"Evaluate {prefix}",
         )):
-            if self.is_latent or self.overfit_one_patch:
+            if cached or self.is_latent or self.overfit_one_patch:
                 subject_patches = [subject]
             else:
                 subject_patches = tio.GridSampler(
@@ -248,17 +297,17 @@ class Trainer(BaseTrainer):
                     (destination / "metrics.json").write_text(json.dumps(scores, indent=2))
                 patches += batch["imgs"].shape[0]
         results = metrics.compute()
-        logged = (
-            {f"overfit_patch/{key}": value for key, value in results.items()}
-            if self.overfit_one_patch else results
+        logged = {f"{prefix}/{key}": value for key, value in results.items()}
+        if prefix == "val":
+            logged.update(results)  # Preserve existing dashboard metric names.
+        destination = Path(self.cfg.output_dir) / self.cfg.job_name / "evaluation_metrics"
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / f"{prefix}-step-{step:06d}.json").write_text(
+            json.dumps({"step": step, "patch_count": patches, "metrics": results}, indent=2)
         )
         logged.update(patch_logs)
         self.accelerator.log(logged, step=step)
-        self.logger.info(
-            (f"Training-patch evaluation: 1 subject, {patches} fixed patches"
-             if self.overfit_one_patch else
-             f"Validation: {len(self.valid_subjects)} subjects, {patches} patches")
-        )
+        self.logger.info(f"{prefix}: {patches} patches, metrics={results}")
         self.model.train()
         return results
 
