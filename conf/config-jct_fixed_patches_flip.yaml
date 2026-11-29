@@ -1,0 +1,74 @@
+# 用途：从多病例固定 patch checkpoint 续训，仅增加同步随机翻转。
+# main.py 应导入：from patch_trainer import Trainer
+
+# ---------- 1. 实验与日志 ----------
+seed: 1337
+job_name: jct_fixed_patches_flip
+output_dir: output
+report_to: wandb
+wandb_project: ddpm_ct
+wandb_entity: justinji_2545-shenzhen-university
+
+# ---------- 2. 模型与优化器 ----------
+model: jct
+criterion: in
+optimizer: adamw
+lr: 4.0e-5
+weight_decay: 0.01
+mixed_precision: bf16
+freeze_modules: null
+use_ema: false
+excluding_modules: null
+prediction_type: sample
+
+# ---------- 3. 续训与学习率 ----------
+# 保留这一个 resume；若从头训练，应将此行改为 resume: null。
+resume: /data/jzk/DDPM_Framework/output/jct_multi_subject_fixed_patches/checkpoint/checkpoint-last.ckpt
+lr_scheduler: constant_with_warmup
+num_warmup_steps: 0
+# 本次再训练20轮；当前 Trainer 的 epoch/global_step 日志从0重新计数。
+num_train_epochs: 20
+gradient_accumulation_steps: 1
+# main.py 构建 scheduler 仍读取此字段；当前训练长度由 num_train_epochs 决定。
+max_train_steps: 100000
+
+# ---------- 4. 数据读取 ----------
+base_data_dir: /data/jzk/CT/data_5
+dataset_name: ct3d
+data_range: m11
+resolution: [256, 256, 8]
+train_batch_size: 2
+test_batch_size: 1
+num_workers: 16
+
+# ---------- 5. 固定训练 patch ----------
+# 兼容旧开关名：现在支持多个病例、多个固定 patch。
+overfit_one_patch: true
+fixed_subject_patches:
+  - subject_id: "011476"
+    indices: [0, 2, 4, 6]
+  - subject_id: "011622"
+    indices: [0, 2, 4, 6]
+  - subject_id: "012137"
+    indices: [0, 2, 4, 6]
+# 每个 patch 每轮使用25次：12*25/2=150次更新/轮，共3000次新增更新。
+fixed_patch_repeats: 25
+
+# ---------- 6. 仅训练阶段同步翻转 ----------
+# 各指定空间轴独立以此概率翻转；同一对NCCT/CCTA使用相同翻转。
+fixed_patch_flip_probability: 0.5
+# CHWD张量的空间轴编号：0=H，1=W，2=D，不是通道维。
+fixed_patch_flip_axes: [0]
+
+# ---------- 7. 每轮拟合评估与模型选择 ----------
+# 不是独立验证：每轮评估同一批未翻转的原始训练 patch。
+evaluate: false
+task: all
+metrics: [mse, psnr, ssim]
+compare: max
+monitor: psnr
+# 固定模式的专用对比图自动保存，不受 visual 开关控制。
+visual: false
+nrow: 6
+
+# 注意：main.py 在训练结束后仍会调用 Tester.test()；这与每轮拟合评估不同。
