@@ -3,13 +3,13 @@
 groups:
   A_train_patches:
     - split: train
-      subject_id: "REPLACE_TRAIN_ID"
+      subject_id: "011476"
       indices: [0, 2, 4, 6]
   B_same_subject_unseen:
     - split: train
-      subject_id: "REPLACE_TRAIN_ID"
+      subject_id: "011476"
       indices: [1, 3, 5]
   C_other_subject:
     - split: test
-      subject_id: "REPLACE_TEST_ID"
+      subject_id: "964581"
       indices: all

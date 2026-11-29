@@ -3,7 +3,7 @@
 
 # ---------- 1. 实验与日志 ----------
 seed: 1337
-job_name: jct_fixed_patches_flip
+job_name: jct_fixed_patches_no_flip_control
 output_dir: output
 report_to: wandb
 wandb_project: ddpm_ct
@@ -56,7 +56,7 @@ fixed_patch_repeats: 25
 
 # ---------- 6. 仅训练阶段同步翻转 ----------
 # 各指定空间轴独立以此概率翻转；同一对NCCT/CCTA使用相同翻转。
-fixed_patch_flip_probability: 0.5
+fixed_patch_flip_probability: 0.0
 # CHWD张量的空间轴编号：0=H，1=W，2=D，不是通道维。
 fixed_patch_flip_axes: [0]
 
@@ -72,3 +72,6 @@ visual: false
 nrow: 6
 
 # 注意：main.py 在训练结束后仍会调用 Tester.test()；这与每轮拟合评估不同。
+# 生成采样：保持与之前实验一致
+sample_steps: 50
+sample_method: heun
