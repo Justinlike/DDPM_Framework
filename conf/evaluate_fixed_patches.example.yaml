@@ -1,0 +1,15 @@
+# Replace both IDs. Indices refer to the same GridSampler as patch_trainer.
+# B indices are examples: check summary.json locations to exclude overlap with A.
+groups:
+  A_train_patches:
+    - split: train
+      subject_id: "REPLACE_TRAIN_ID"
+      indices: [0, 2, 4, 6]
+  B_same_subject_unseen:
+    - split: train
+      subject_id: "REPLACE_TRAIN_ID"
+      indices: [1, 3, 5]
+  C_other_subject:
+    - split: test
+      subject_id: "REPLACE_TEST_ID"
+      indices: all
