@@ -1,0 +1,59 @@
+# 大数据集裁剪策略对照；main.py 导入 patch_trainer.Trainer。
+# 两组使用同一数据划分、初始化种子和训练参数；不加载小样本拟合权重。
+seed: 1337
+job_name: jct_large_random_no_flip
+output_dir: output
+report_to: wandb
+wandb_project: ddpm_ct
+wandb_entity: justinji_2545-shenzhen-university
+
+# 模型与优化
+model: jct
+criterion: in
+optimizer: adamw
+lr: 4.0e-5
+weight_decay: 0.01
+mixed_precision: bf16
+freeze_modules: null
+use_ema: false
+excluding_modules: null
+prediction_type: sample
+resume: null
+lr_scheduler: constant_with_warmup
+num_warmup_steps: 0
+gradient_accumulation_steps: 1
+# 不设置num_train_epochs：当前实现向上取整到完整epoch，实际更新可能略多。
+max_train_steps: 100000
+
+# 改成实际大数据集目录；两组必须保持一致。
+base_data_dir: /data/jzk/CT/data_522
+dataset_name: ct3d
+data_range: m11
+resolution: [256, 256, 8]
+train_batch_size: 2
+test_batch_size: 1
+num_workers: 16
+# null = 使用该split全部病例；这里不要填空列表[]。
+train_subject_ids: null
+valid_subject_ids: null
+
+# 两组都关闭翻转；不启用小样本固定拟合模式。
+overfit_one_patch: false
+train_sampling: random
+# grid使用：z步长=8-4=4；random模式忽略此项。
+train_patch_overlap: [0, 0, 4]
+# random使用：每个病例每轮随机取16块；grid模式忽略此项。
+train_patches_per_subject: 16
+# 大数据集不缓存每个训练病例的固定评估patch，避免额外内存/评估开销。
+train_eval_patch_indices: []
+
+# 每轮遍历相同的test split病例；它在实验中承担验证集角色。
+evaluate: false
+task: all
+metrics: [mse, psnr, ssim]
+compare: max
+monitor: psnr
+sample_steps: 50
+sample_method: heun
+visual: false
+nrow: 6
