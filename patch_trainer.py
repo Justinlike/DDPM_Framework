@@ -6,6 +6,8 @@ Integration: replace ``from trainer import Trainer`` in main.py with
 Optional config:
     num_train_epochs: 100
     train_patches_per_subject: 16
+    validation_start_epoch: 1
+    validation_every_epochs: 1
 
 Each epoch consumes every subject's sampled training patches (resampled next
  epoch). Random-patch CT3D training uses resize and normalization WITHOUT flips.
@@ -15,11 +17,12 @@ Each epoch consumes every subject's sampled training patches (resampled next
 Reported metrics aggregate PATCH predictions, not reconstructed whole volumes;
 edge patches may overlap when the volume size is not divisible by patch size.
 validation_steps/validation_start_steps/save_step_freq are replaced by epoch-end
-validation and saving. If num_train_epochs is omitted, max_train_steps is rounded
+epoch-based validation and saving. If num_train_epochs is omitted, max_train_steps is rounded
 UP to complete epochs, so the final update count can exceed max_train_steps.
-Latent datasets consume every paired volume once per epoch, then evaluate
-latent metrics and decoded image metrics. latent_eval.every_n_epochs is ignored:
-image evaluation runs after EVERY complete epoch.
+Latent datasets consume every paired volume once per epoch. Validation starts
+after validation_start_epoch and repeats every validation_every_epochs, for both
+latent and decoded image metrics. latent_eval.every_n_epochs is ignored.
+The last checkpoint is saved every epoch, including epochs without validation.
 """
 import math
 import json
@@ -257,14 +260,20 @@ class Trainer(BaseTrainer):
         epochs = int(epochs)
         if epochs < 1:
             raise ValueError("num_train_epochs must be positive")
+        validation_start = int(self.cfg.get("validation_start_epoch", 1))
+        validation_every = int(self.cfg.get("validation_every_epochs", 1))
+        if validation_start < 1 or validation_every < 1:
+            raise ValueError("validation_start_epoch and validation_every_epochs must be >= 1")
         self.logger.info(
             f"Patch training: {len(self.train_loader.dataset)} samples/epoch, "
             f"{updates_per_epoch} updates/epoch, {epochs} epochs; "
-            "validation and checkpoint saving after every full epoch"
+            f"validation starts after epoch {validation_start}, every {validation_every} epochs; "
+            "last checkpoint saved after every full epoch"
         )
         seed_rng = random.Random(self.cfg.seed)
         best_score = -math.inf if self.cfg.compare == "max" else math.inf
         global_step = 0
+        evaluated = False
         self.optimizer.zero_grad()
         for epoch in range(epochs):
             self.model.train()
@@ -310,19 +319,30 @@ class Trainer(BaseTrainer):
                     self.accelerator.log(logs, step=global_step)
                     progress.set_postfix(loss=logs["train_loss"], step=global_step)
 
-            metrics = self.evaluate(global_step)
-            score = metrics[self.cfg.monitor]
-            if self.compare(best_score, score):
-                best_score = score
-                self._save(epoch, "best")
             self._save(epoch, "last")
-            if self.is_latent:
-                self._evaluate_latent_images(global_step, epoch + 1)
-            self.logger.info(
-                f"Epoch {epoch + 1}: samples={sample_count}, "
-                f"global_step={global_step}, validation={metrics}"
+            current_epoch = epoch + 1
+            should_evaluate = (
+                current_epoch >= validation_start
+                and (current_epoch - validation_start) % validation_every == 0
             )
-        self.logger.info(f"Best {self.cfg.monitor}: {best_score}")
+            metrics = None
+            if should_evaluate:
+                metrics = self.evaluate(global_step)
+                evaluated = True
+                score = metrics[self.cfg.monitor]
+                if self.compare(best_score, score):
+                    best_score = score
+                    self._save(epoch, "best")
+                if self.is_latent:
+                    self._evaluate_latent_images(global_step, current_epoch)
+            self.logger.info(
+                f"Epoch {current_epoch}: samples={sample_count}, "
+                f"global_step={global_step}, validation={metrics if should_evaluate else 'skipped'}"
+            )
+        if evaluated:
+            self.logger.info(f"Best {self.cfg.monitor}: {best_score}")
+        else:
+            self.logger.info("Training finished without scheduled validation; only last checkpoint saved")
 
     def _save(self, epoch, name):
         save_model(
