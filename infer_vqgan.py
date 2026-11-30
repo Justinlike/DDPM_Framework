@@ -44,9 +44,19 @@ def got_latent(
     output_dir: 输出目录，按 batch["id"] 命名。
     layout: 输入图像轴序，见 generate_latent。
     quantize: if true, 保存量化后的 latent。
-    save_latent: 是否保存 latent。
+    save_latent: 是否保存 latent, 最终保存[-1, 1]的latent，最大最小归一化的最大最小值选择码本最大最小值，且保存到dict。
     eval: 是否进行评估。
     """
+    embeddings = model.codebook.embeddings.detach().float()
+    latent_min = embeddings.min()
+    latent_max = embeddings.max()
+
+    print("codebook min:", latent_min.item())
+    print("codebook max:", latent_max.item())
+    latent_span = latent_max - latent_min
+    if latent_span.item() <= 0:
+        raise ValueError("Codebook 的最大值必须大于最小值")
+    
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -68,10 +78,14 @@ def got_latent(
             ##############################
             # 编码为 latent(after quentized)
             ##############################
-            latent = model.encode(
-                img,
-                quantize=False,
-            )
+            # latent = model.encode(
+            #     img,
+            #     quantize=False,
+            # )
+            latent_raw = model.encode(img, quantize=False).float()
+            latent = (
+                (latent_raw - latent_min) / latent_span
+            ) * 2.0 - 1.0
             del img
             print("latent shape:", latent.shape)
 
@@ -89,10 +103,13 @@ def got_latent(
                 # )
 
                 # torch version
-                torch.save(
+                torch.save(                    
                     {
                         "latent": latent[0].detach().cpu().float(),
                         "affine": affine,
+                        "latent_norm": "codebook_minmax",
+                        "latent_min": latent_min.item(),
+                        "latent_max": latent_max.item(),
                     },
                     save_path / f"{batch['id'][0]}.pt",
                 )
@@ -102,9 +119,13 @@ def got_latent(
             ##############################
             if eval:
                 # 整图解码：输入须与 post_vq_conv 的设备和精度一致。
+                latent_for_decode = (
+                    (latent + 1.0) / 2.0
+                ) * latent_span + latent_min
                 decode_parameter = next(model.post_vq_conv.parameters())
-                latent = latent.to(
-                    device=decode_parameter.device, dtype=decode_parameter.dtype,
+                latent_for_decode = latent_for_decode.to(
+                    device=decode_parameter.device,
+                    dtype=decode_parameter.dtype,
                 )
 
                 # 直接inference mode无法使用，因为会超一点显存，转为fp16来做
@@ -114,7 +135,7 @@ def got_latent(
                     dtype=torch.float16,
                     enabled=decode_parameter.device.type == "cuda",
                 ):
-                    reconstruction = model.decode(latent, quantize=True)
+                    reconstruction = model.decode(latent_for_decode, quantize=True)
                 del latent
 
                 # 先移到 CPU，再转 float32，避免在 GPU 上额外创建一份 FP32 输出。
@@ -147,6 +168,7 @@ if __name__ == "__main__":
     train_ncct, train_ccta, val_ncct, val_ccta = _make_dataset(
         cfg, cfg.dataset.train_split
     )
+    print(len(train_ncct), len(train_ccta), len(val_ncct), len(val_ccta))
     loader_kwargs = {
         "batch_size": cfg.model.batch_size,
         "num_workers": 0,
@@ -206,8 +228,7 @@ if __name__ == "__main__":
     #   lr: 3.0e-4
     #   downsample: [2, 4, 4] # D, H, W
     
-
-    model = load_vqgan(path2, device="cuda:0")
+    model = load_vqgan(path2, device="cuda:2")
     # print(model)
     model.eval()
 

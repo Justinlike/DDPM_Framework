@@ -75,6 +75,8 @@ class CT_Latent(BaseDataset):
             # These describe decoded image grids, not latent voxel spacing.
             "affine": torch.as_tensor(ncct["affine"], dtype=torch.float64),
             "target_affine": torch.as_tensor(ccta["affine"], dtype=torch.float64),
+            "latent_min": float(ccta["latent_min"]),
+            "latent_max": float(ccta["latent_max"]),
         }
 
     

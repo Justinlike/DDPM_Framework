@@ -58,11 +58,12 @@ test_batch_size: 1
 num_workers: 16
 # 限制的是baser中数据进入模型的范围，最终计算metric的数据范围都是[0, 1]
 data_range: latent # option: 0.0,1.0 or -1.0,1.0 
-model_conig:
+
+model_config:
   image_size: 128
-  in_channels: 256
+  in_channels: 8
   model_channels: 64
-  out_channels: 256
+  out_channels: 8
   num_res_blocks: 2
   attention_resolutions: []
   dropout: 0.1
@@ -82,3 +83,11 @@ model_conig:
   bottleneck_attention: True
   additive_skips: False
   resample_2d: True
+
+latent_eval:
+  vqgan_checkpoint: /data/jzk/DDPM_Framework/output/vq_gan/CT3D/single_gan_train_E8_N32/lightning_logs/version_4/checkpoints/latest_checkpoint.ckpt
+  vqgan_config: null  # checkpoint 没保存 cfg 时才需要
+  image_root: /data/jzk/CT/data_522
+  split: test
+  every_n_epochs: 5
+  max_subjects: 4

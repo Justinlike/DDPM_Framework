@@ -3,7 +3,7 @@
 
 # ---------- 1. 实验与日志 ----------
 seed: 1337
-job_name: jct_fixed_patches_no_flip_control
+job_name: jct_random_z_no_flip
 output_dir: output
 report_to: wandb
 wandb_project: ddpm_ct
@@ -27,7 +27,7 @@ resume: /data/jzk/DDPM_Framework/output/jct_multi_subject_fixed_patches/checkpoi
 lr_scheduler: constant_with_warmup
 num_warmup_steps: 0
 # 本次再训练20轮；当前 Trainer 的 epoch/global_step 日志从0重新计数。
-num_train_epochs: 20
+num_train_epochs: 100
 gradient_accumulation_steps: 1
 # main.py 构建 scheduler 仍读取此字段；当前训练长度由 num_train_epochs 决定。
 max_train_steps: 100000
@@ -37,23 +37,33 @@ base_data_dir: /data/jzk/CT/data_5
 dataset_name: ct3d
 data_range: m11
 resolution: [256, 256, 8]
-train_batch_size: 2
+train_batch_size: 1
 test_batch_size: 1
 num_workers: 16
+train_patches_per_subject: 16
 
 # ---------- 5. 固定训练 patch ----------
 # 兼容旧开关名：现在支持多个病例、多个固定 patch。
-overfit_one_patch: true
-fixed_subject_patches:
-  - subject_id: "011476"
-    indices: [0, 2, 4, 6]
-  - subject_id: "011622"
-    indices: [0, 2, 4, 6]
-  - subject_id: "012137"
-    indices: [0, 2, 4, 6]
+# overfit_one_patch: true
+# fixed_subject_patches:
+#   - subject_id: "011476"
+#     indices: [0, 2, 4, 6]
+#   - subject_id: "011622"
+#     indices: [0, 2, 4, 6]
+#   - subject_id: "012137"
+#     indices: [0, 2, 4, 6]
 # 每个 patch 每轮使用25次：12*25/2=150次更新/轮，共3000次新增更新。
 fixed_patch_repeats: 25
 
+overfit_one_patch: false
+train_subject_ids:
+  - "011476"
+  - "011622"
+  - "012137"
+
+valid_subject_ids:
+  - "964581"
+  
 # ---------- 6. 仅训练阶段同步翻转 ----------
 # 各指定空间轴独立以此概率翻转；同一对NCCT/CCTA使用相同翻转。
 fixed_patch_flip_probability: 0.0
@@ -75,5 +85,3 @@ nrow: 6
 
 # 注意：main.py 在训练结束后仍会调用 Tester.test()；这与每轮拟合评估不同。
 # 生成采样：保持与之前实验一致
-sample_steps: 50
-sample_method: heun
