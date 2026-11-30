@@ -21,6 +21,13 @@ class Tester(Baser):
         self.cfg = args
 
     def test(self, mode="test"):
+        if self.cfg.data_range == "latent":
+            from latent_evaluater import evaluate_latent_images
+            return evaluate_latent_images(
+                self.model, self.test_dataset, self.cfg,
+                save_images=bool(self.save_results),
+            )
+
         metrics = build_metric(self.cfg, self.model.device.type)
         self.model.eval()
         with torch.autocast(self.model.device.type):
