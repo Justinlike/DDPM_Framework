@@ -17,11 +17,14 @@ edge patches may overlap when the volume size is not divisible by patch size.
 validation_steps/validation_start_steps/save_step_freq are replaced by epoch-end
 validation and saving. If num_train_epochs is omitted, max_train_steps is rounded
 UP to complete epochs, so the final update count can exceed max_train_steps.
-Latent datasets keep their existing whole-latent-per-item behavior.
+Latent datasets consume every paired volume once per epoch, then evaluate
+latent metrics and decoded image metrics. latent_eval.every_n_epochs is ignored:
+image evaluation runs after EVERY complete epoch.
 """
 import math
 import json
 import random
+from copy import deepcopy
 from pathlib import Path
 
 import torch
@@ -82,6 +85,8 @@ class Trainer(BaseTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.is_latent = self.cfg.data_range == "latent"
+        if self.is_latent:
+            self.model_range = "latent"
         if self.accelerator.num_processes != 1:
             raise ValueError("patch_trainer currently requires --num_processes 1")
         if self.cfg.dataset_name not in {"ct3d", "ct3d_latent"}:
@@ -311,6 +316,8 @@ class Trainer(BaseTrainer):
                 best_score = score
                 self._save(epoch, "best")
             self._save(epoch, "last")
+            if self.is_latent:
+                self._evaluate_latent_images(global_step, epoch + 1)
             self.logger.info(
                 f"Epoch {epoch + 1}: samples={sample_count}, "
                 f"global_step={global_step}, validation={metrics}"
@@ -328,6 +335,27 @@ class Trainer(BaseTrainer):
             self._evaluate_subset(step, self.train_eval_patches, "train_eval", cached=True)
         return self._evaluate_subset(step, self.valid_subjects,
                                      "overfit_patch" if self.overfit_one_patch else "val")
+
+    def _evaluate_latent_images(self, step, epoch):
+        from latent_evaluater import evaluate_latent_images
+
+        # Give the existing evaluator an epoch-specific destination without
+        # mutating training/checkpoint paths or changing its public interface.
+        eval_cfg = deepcopy(self.cfg)
+        eval_cfg.job_name = str(Path(self.cfg.job_name) / f"epoch-{epoch:04d}")
+        results = evaluate_latent_images(
+            self.accelerator.unwrap_model(self.model),
+            self.valid_loader.dataset,  # CT_Latent retains IDs and normalization metadata.
+            eval_cfg,
+            save_images=bool(self.cfg.latent_eval.get("save_images", False)),
+        )
+        self.accelerator.log(
+            {"epoch": epoch, **{f"val_image/{key}": value
+                                for key, value in results.items()}},
+            step=step,
+        )
+        self.logger.info(f"Epoch {epoch}: decoded CCTA metrics={results}")
+        return results
 
     @torch.no_grad()
     def _evaluate_subset(self, step, subjects, prefix, cached=False):
