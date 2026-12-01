@@ -261,10 +261,3 @@ class Trainer(Baser):
                           handle, indent=2)
         self.model.train()
         return results
-    
-
-
-
-
-                    
-
