@@ -147,14 +147,13 @@ class CT3D(BaseDataset):
             shuffle_subjects=True if split == "train" else False,  # 是否打乱subject的顺序，训练时为True，测试时为False
             shuffle_patches=True if split == "train" else False,   # 是否打乱patch的顺序，训练时为True，测试时为False
         )
-    
         
     def __getitem__(self, index):
         # 不知道是否需要返回affine
         return self.queue_set[index]
     
 if __name__ == '__main__':
-    dataset = CT3D(dataset_dir='/data/jzk/CT/data_cba', split="train", resolution=(256,256,2), seed=42, num_workers=2, queue_length=16, samples_per_volume=16)
+    dataset = CT3D(dataset_dir='/data/jzk/CT/data_cba', split="test", resolution=(256,256,8), seed=42, num_workers=2, queue_length=16, samples_per_volume=16)
     print(f"Dataset length: {len(dataset)}")
 
     for i in dataset.dataset:

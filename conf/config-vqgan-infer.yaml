@@ -4,7 +4,7 @@
 dataset:
   name: CT3D
   type: ct3d
-  root_dir: /data/jzk/CT/data_522
+  root_dir: /data/jzk/CT/data_5
   train_split: train
   val_split: test
   image_key: imgs

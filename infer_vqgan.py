@@ -243,7 +243,7 @@ if __name__ == "__main__":
     got_latent(
         train_loader_ncct,
         model,
-        output_dir="/data/jzk/CT/data_522/",
+        output_dir="/data/jzk/CT/data_5/",
         split="train",
         rgb="ncct_latents",
         save_latent=True,
@@ -253,7 +253,7 @@ if __name__ == "__main__":
     got_latent(
         train_loader_ccta,
         model,
-        output_dir="/data/jzk/CT/data_522/",
+        output_dir="/data/jzk/CT/data_5/",
         split="train",
         rgb="ccta_latents",
         save_latent=True,
@@ -263,7 +263,7 @@ if __name__ == "__main__":
     got_latent(
         val_loader_ncct,
         model,
-        output_dir="/data/jzk/CT/data_522/",
+        output_dir="/data/jzk/CT/data_5/",
         split="test",
         rgb="ncct_latents",
         save_latent=True,
@@ -273,7 +273,7 @@ if __name__ == "__main__":
     got_latent(
         val_loader_ccta,
         model,
-        output_dir="/data/jzk/CT/data_522/",
+        output_dir="/data/jzk/CT/data_5/",
         split="test",
         rgb="ccta_latents",
         save_latent=True,
