@@ -30,7 +30,8 @@ use_ema: false
 mixed_precision: bf16
 gradient_accumulation_steps: 1 # 1
 prediction_type: sample
-max_train_steps: 100000 # 100 000
+num_train_epochs: 100 # 显式控制 patch_trainer 的训练轮数，可按实验修改
+max_train_steps: 100000 # main.py 调度器仍读取；设置 num_train_epochs 后不控制停止轮数
 save_step_freq: 200 # 200
 
 #evaluate 

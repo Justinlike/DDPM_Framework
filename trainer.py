@@ -12,6 +12,8 @@ import numpy as np
 from PIL import Image
 import torchio as tio
 import random
+from torch.utils.data import DataLoader
+from data.build import collate_fn
 
 class Trainer(Baser):
     def __init__(self, args, accelerator, model, ema_model, train_loader, valid_loader, 
@@ -180,36 +182,47 @@ class Trainer(Baser):
         else:
             raise("error compare !!! ")
 
+    def _validation_batches(self):
+        if self.cfg.dataset_name != "ct3d":
+            yield from self.valid_loader
+            return
+        # Bypass CT3D's random Queue and its subject-count __len__.
+        # SubjectsDataset uses deterministic test preprocessing.
+        subjects = self.valid_loader.dataset.dataset
+        for subject in tqdm(subjects, desc="Validation subjects", leave=False):
+            grid = tio.GridSampler(
+                subject, patch_size=tuple(self.cfg.resolution), patch_overlap=0
+            )
+            loader = DataLoader(
+                grid, batch_size=self.cfg.test_batch_size, shuffle=False,
+                num_workers=0, collate_fn=collate_fn, drop_last=False,
+            )
+            yield from loader
+
+    @torch.no_grad()
     def evaluate(self, step):
-        val_seed_ls = generate_seed_sequence(self.cfg.seed, len(self.valid_loader))
-        self.model.eval()
         if not self.accelerator.is_main_process:
             return {}
-
-        metrics = build_metric(self.cfg, self.accelerator.device)
+        self.model.eval()
+        # postprocess returns CPU tensors; accumulate metrics on the same device.
+        metrics = build_metric(self.cfg, torch.device("cpu"))
         visual = Visualization() if self.cfg.visual else None
-
-        with torch.autocast(self.accelerator.device.type):
-            val_bar = tqdm(self.valid_loader, 
-                           desc="Validation", 
-                           leave=False,
-                           disable=not self.accelerator.is_main_process)
-            # for batch in tqdm(self.valid_loader, desc="Validation", disable=not self.accelerator.is_main_process):
-            # for batch in self.valid_loader:
-            # 对valid_loader的每个batch，使用不同的随机种子进行推理，保证每次推理的随机性一致。
-            for batch in val_bar:
-                seed = val_seed_ls. pop()
-                if seed is None:
-                    generator = None
-                else:
+        seed_rng = random.Random(self.cfg.seed)
+        patch_count = 0
+        with torch.autocast(self.accelerator.device.type,
+                            enabled=self.accelerator.device.type == "cuda"):
+            for batch in self._validation_batches():
+                generator = None
+                if self.cfg.seed is not None:
                     generator = torch.Generator(device=self.accelerator.device)
-                    generator.manual_seed(seed)
-                output = self.forward(batch, require_grad=False, **{"generator": generator})
+                    generator.manual_seed(seed_rng.randrange(2**63))
+                output = self.forward(batch, require_grad=False, generator=generator)
                 pred, gt = self.postprocess(batch, output)
-
                 metrics.update(pred, gt)
+                patch_count += batch["imgs"].shape[0]
                 if visual is not None:
                     visual.update(batch["imgs"].cpu(), pred.cpu(), gt.cpu())
+        self.logger.info(f"Validation completed: {patch_count} samples/patches")
 
         if self.cfg.visual:
             grid = visual.sample(nrow=self.cfg.nrow)
