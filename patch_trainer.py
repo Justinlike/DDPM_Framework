@@ -87,9 +87,7 @@ class FixedPatchDataset(Dataset):
 class Trainer(BaseTrainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.is_latent = self.cfg.data_range == "latent"
-        if self.is_latent:
-            self.model_range = "latent"
+        self.is_latent = self.model_range == "latent"
         if self.accelerator.num_processes != 1:
             raise ValueError("patch_trainer currently requires --num_processes 1")
         if self.cfg.dataset_name not in {"ct3d", "ct3d_latent"}:

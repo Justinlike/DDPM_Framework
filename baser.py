@@ -8,7 +8,19 @@ class Baser():
         self.args = args
         self.model = model
         self.criterion = loss_fn
-        self.model_range = kwaegs.get("model_range", "m11")  # 模型输出范围，默认 [-1, 1]
+        # Derive the input/output range from data_range unless explicitly
+        # overridden. "latent" means no [0,1] -> [-1,1] conversion.
+        configured_range = None
+        if hasattr(args, "get"):
+            configured_range = args.get("data_range", None)
+        if configured_range is None:
+            configured_range = getattr(args, "data_range", None)
+        self.model_range = kwaegs.get("model_range", configured_range or "m11")
+        if self.model_range not in {"m11", "01", "latent"}:
+            raise ValueError(
+                f"Unsupported model_range={self.model_range!r}; "
+                "expected 'm11', '01', or 'latent'."
+            )
 
     def forward(self, samples, require_grad=True, **kwargs):
         # 传入rand_num_generator有什么用？

@@ -21,7 +21,7 @@ class Tester(Baser):
         self.cfg = args
 
     def test(self, mode="test"):
-        if self.cfg.data_range == "latent":
+        if self.model_range == "latent":
             from latent_evaluater import evaluate_latent_images
             return evaluate_latent_images(
                 self.model, self.test_dataset, self.cfg,
@@ -68,7 +68,7 @@ class Tester(Baser):
         print("Test results:", results)
 
     def save_test_3d(self, pred_results, name_test, affine):
-        pred_results = 255 * ((pred_results + 1.0) / 2.0) if self.cfg.data_range != "latent" else pred_results
+        pred_results = 255 * ((pred_results + 1.0) / 2.0) if self.model_range != "latent" else pred_results
         print("pred_results shape:", pred_results.shape)
         print("pred_results min:", pred_results.min(), "max:", pred_results.max())
         pred_results = pred_results.cpu()

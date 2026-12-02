@@ -22,6 +22,7 @@ class WavUNetModel(nn.Module):
             num_heads_upsample = num_heads
 
         self.image_size = image_size
+        self.dims = dims
         self.in_channels = in_channels
         self.model_channels = model_channels
         self.out_channels = out_channels
@@ -527,6 +528,13 @@ class WavUNetModel(nn.Module):
     #     return self.out(h)
 
     def forward(self, x, timesteps):
+        # JCT/CT3D pass [B, C, H, W, D]. The 3D conv/DWT stack below expects
+        # [B, C, D, H, W], so convert at the module boundary and restore the
+        # caller's layout before returning.
+        restore_hwd = self.dims == 3 and x.ndim == 5
+        if restore_hwd:
+            x = x.permute(0, 1, 4, 2, 3).contiguous()
+
         wavelet_hs = []
         input_pyramid = x
 
@@ -601,16 +609,19 @@ class WavUNetModel(nn.Module):
         if isinstance(h, tuple):
             h = h[0]
 
-        return self.out(h)
+        out = self.out(h)
+        if restore_hwd:
+            out = out.permute(0, 1, 3, 4, 2).contiguous()
+        return out
 
 if __name__ == "__main__":
     from torchprofile import profile_macs
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
-    x = torch.randn(1, 1, 32, 256, 256).to(device)
+    # WavUNetModel.forward now takes JCT/CT3D layout [B, C, H, W, D].
+    x = torch.randn(1, 1, 256, 256, 32).to(device)
     timesteps = torch.tensor([1], device=device)
-    # x = torch.randn(1, 1, 8, 64, 64, device=device)
     print(f"input shape {x.shape}")
 
     model = WavUNetModel(
