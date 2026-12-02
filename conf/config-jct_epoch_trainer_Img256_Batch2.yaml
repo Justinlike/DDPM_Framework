@@ -9,6 +9,7 @@ output_dir: output
 # job_name: jct_Img256_Batch2_epoch_trainer
 # 单独命名，避免覆盖正常实验
 job_name: jct_fixed_patches_flip
+trainer_type: patch
 excluding_modules: null
 
 # tracker

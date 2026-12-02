@@ -1,9 +1,10 @@
 # 用途：从多病例固定 patch checkpoint 续训，仅增加同步随机翻转。
-# main.py 应导入：from patch_trainer import Trainer
+# trainer_type: patch 选择 epoch/patch trainer。
 
 # ---------- 1. 实验与日志 ----------
 seed: 1337
 job_name: jct_random_z_no_flip
+trainer_type: patch
 output_dir: output
 report_to: wandb
 wandb_project: ddpm_ct

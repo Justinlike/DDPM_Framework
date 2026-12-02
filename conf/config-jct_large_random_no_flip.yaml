@@ -1,7 +1,8 @@
-# 大数据集裁剪策略对照；main.py 导入 patch_trainer.Trainer。
+# 大数据集裁剪策略对照；trainer_type: patch 选择 epoch/patch trainer。
 # 两组使用同一数据划分、初始化种子和训练参数；不加载小样本拟合权重。
 seed: 1337
 job_name: jct_large_random_no_flip
+trainer_type: patch
 output_dir: output
 report_to: wandb
 wandb_project: ddpm_ct

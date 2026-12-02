@@ -1,9 +1,10 @@
 # 完整网格训练：z每4层取8层；固定位置、打乱顺序、无翻转。
-# main.py: from patch_trainer import Trainer
+# trainer_type: patch 选择 epoch/patch trainer。
 
 # 实验与日志
 seed: 1337
 job_name: jct_grid_z_no_flip
+trainer_type: patch
 output_dir: output
 report_to: wandb
 wandb_project: ddpm_ct

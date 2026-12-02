@@ -6,7 +6,8 @@ metrics:
   - ssim
 nrow: 6
 output_dir: output
-job_name: jct_unet_downHW_skipConcat_Img256_256_16_Batch2
+job_name: jct_unet_Img256_256_16_Batch2
+trainer_type: step
 excluding_modules: null
 
 # tracker

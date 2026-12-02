@@ -14,7 +14,7 @@ from tools import *
 from data import *
 from losses import *
 from trainer import Trainer
-# from patch_trainer import Trainer
+from patch_trainer import Trainer as PatchTrainer
 from tester import Tester
 
 import numpy as np
@@ -59,11 +59,25 @@ def setup_directories(base_output: str, job_name: str) -> Dict[str, str]:
     }
     return dirs
 
+def resolve_trainer(cfg):
+    """Return (trainer_class, trainer_type) from cfg.trainer_type."""
+    trainer_type = str(cfg.get("trainer_type", "step")).lower()
+    if trainer_type in {"step", "trainer"}:
+        return Trainer, "step"
+    if trainer_type in {"patch", "patch_trainer"}:
+        return PatchTrainer, "patch"
+    raise ValueError(
+        f"Unsupported trainer_type={trainer_type!r}; expected 'step' or 'patch'."
+    )
+
 def main():
     args = parse_args()
     cfg = OmegaConf.load(args.config)
     # 设置随机种子
     seed_all(cfg.seed)
+
+    trainer_cls, trainer_type = resolve_trainer(cfg)
+    logger.info(f"Using trainer: {trainer_type}")
 
     # create output directories
     dirs = setup_directories(cfg.output_dir, cfg.job_name)
@@ -210,7 +224,7 @@ def main():
     )
 
     # -------------------- Training --------------------
-    trainer = Trainer(cfg, accelerator, model, None, train_dataloader, valid_dataloader, loss_fn, optimizer, lr_scheduler, logger)
+    trainer = trainer_cls(cfg, accelerator, model, None, train_dataloader, valid_dataloader, loss_fn, optimizer, lr_scheduler, logger)
     trainer.train()
 
     # -------------------- testing --------------------

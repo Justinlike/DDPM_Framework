@@ -6,7 +6,8 @@ metrics:
   - ssim
 nrow: 6
 output_dir: output
-job_name: jct_wunet_Img256_256_16_Batch2_valset_unsto
+job_name: jct_wunet_Img256_256_16_Batch2_valgrid
+trainer_type: step
 excluding_modules: null
 
 # tracker
