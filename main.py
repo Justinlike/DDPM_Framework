@@ -77,7 +77,6 @@ def main():
     seed_all(cfg.seed)
 
     trainer_cls, trainer_type = resolve_trainer(cfg)
-    logger.info(f"Using trainer: {trainer_type}")
 
     # create output directories
     dirs = setup_directories(cfg.output_dir, cfg.job_name)
@@ -101,6 +100,7 @@ def main():
         datefmt = "%m/%d/%Y %H:%M:%S",
         level = logging.INFO, 
     )
+    logger.info(f"Using trainer: {trainer_type}")
 
     # make output dirs and initialize trackers
     if accelerator.is_main_process:

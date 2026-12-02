@@ -1,0 +1,87 @@
+seed: 1337
+task: all
+metrics:
+  - mse
+  - psnr
+  - ssim
+nrow: 6
+output_dir: output
+job_name: test_jct_wunet_data5
+trainer_type: step
+excluding_modules: null
+
+# tracker
+report_to: wandb
+wandb_project: ddpm_ct
+wandb_entity: justinji_2545-shenzhen-university
+
+# model
+model: jct_wunet
+optimizer: adamw
+lr: 4.0e-5
+weight_decay: 0.01
+criterion: in
+
+lr_scheduler: constant_with_warmup
+num_warmup_steps: 0
+
+# train
+resume: null
+freeze_modules: null
+use_ema: false
+mixed_precision: bf16
+gradient_accumulation_steps: 1
+prediction_type: sample
+max_train_steps: 100
+save_step_freq: 50
+
+# evaluate
+evaluate: false
+validation_start_steps: 50
+validation_steps: 30
+compare: max
+monitor: psnr
+visual: false
+
+# sample
+sample_steps: 50
+sample_method: heun
+
+# dataset
+base_data_dir: /data/jzk/CT/data_5
+dataset_name: ct3d
+resolution:
+  - 256
+  - 256
+  - 16
+train_batch_size: 2
+test_batch_size: 1
+num_workers: 2
+data_range: m11
+
+model_config:
+  image_size: 256
+  in_channels: 1
+  model_channels: 64
+  out_channels: 1
+  num_res_blocks: 2
+  attention_resolutions: []
+  dropout: 0.1
+  channel_mult: [1, 2, 2, 4]
+  conv_resample: True
+  dims: 3
+  num_classes: None
+  use_checkpoint: False
+  use_fp16: False
+  num_heads: 1
+  num_head_channels: -1
+  num_heads_upsample: -1
+  use_scale_shift_norm: False
+  resblock_updown: True
+  use_new_attention_order: False
+  num_groups: 32
+  bottleneck_attention: True
+  additive_skips: False
+  resample_2d: True
+  use_freq: True
+  use_conv: False
