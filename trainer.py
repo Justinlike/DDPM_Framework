@@ -12,9 +12,6 @@ import numpy as np
 from PIL import Image
 import torchio as tio
 import random
-import json
-from torch.utils.data import DataLoader
-from data.build import collate_fn
 
 class Trainer(Baser):
     def __init__(self, args, accelerator, model, ema_model, train_loader, valid_loader, 
@@ -182,89 +179,3 @@ class Trainer(Baser):
         # 相等的情况怎么办？
         else:
             raise("error compare !!! ")
-
-    def _validation_batches(self):
-        if self.cfg.dataset_name != "ct3d":
-            for batch in self.valid_loader:
-                yield None, batch
-            return
-        # Bypass CT3D's random Queue and its subject-count __len__.
-        # SubjectsDataset uses deterministic test preprocessing.
-        subjects = self.valid_loader.dataset.dataset
-        for subject in tqdm(subjects, desc="Validation subjects", leave=False):
-            grid = tio.GridSampler(
-                subject, patch_size=tuple(self.cfg.resolution), patch_overlap=0
-            )
-            loader = DataLoader(
-                grid, batch_size=self.cfg.test_batch_size, shuffle=False,
-                num_workers=0, collate_fn=collate_fn, drop_last=False,
-            )
-            # Keep the case ID outside collate_fn, which only stacks image tensors.
-            subject_id = str(subject["ID"])
-            for batch in loader:
-                yield subject_id, batch
-
-    @torch.no_grad()
-    def evaluate(self, step):
-        if not self.accelerator.is_main_process:
-            return {}
-        self.model.eval()
-        # postprocess returns CPU tensors; accumulate metrics on the same device.
-        metrics = build_metric(self.cfg, torch.device("cpu"))
-        visual = Visualization() if self.cfg.visual else None
-        seed_rng = random.Random(self.cfg.seed)
-        patch_count = 0
-        case_metrics = {}
-        case_patch_counts = {}
-        with torch.autocast(self.accelerator.device.type,
-                            enabled=self.accelerator.device.type == "cuda"):
-            for subject_id, batch in self._validation_batches():
-                generator = None
-                if self.cfg.seed is not None:
-                    generator = torch.Generator(device=self.accelerator.device)
-                    generator.manual_seed(seed_rng.randrange(2**63))
-                output = self.forward(batch, require_grad=False, generator=generator)
-                pred, gt = self.postprocess(batch, output)
-                metrics.update(pred, gt)
-                if subject_id is not None:
-                    if subject_id not in case_metrics:
-                        case_metrics[subject_id] = build_metric(self.cfg, torch.device("cpu"))
-                        case_patch_counts[subject_id] = 0
-                    case_metrics[subject_id].update(pred, gt)
-                    case_patch_counts[subject_id] += batch["imgs"].shape[0]
-                patch_count += batch["imgs"].shape[0]
-                if visual is not None:
-                    visual.update(batch["imgs"].cpu(), pred.cpu(), gt.cpu())
-        self.logger.info(f"Validation completed: {patch_count} samples/patches")
-
-        if self.cfg.visual:
-            grid = visual.sample(nrow=self.cfg.nrow)
-            grid = np.clip(grid, 0.0, 1.0)
-            images = Image.fromarray((grid * 255).astype(np.uint8))
-            images.save(os.path.join(self.cfg.output_dir, self.cfg.job_name, "visualization", f"step-{step:06d}.jpg"))
-        results = metrics.compute()
-        # Preserve old aggregate keys for dashboards and best-checkpoint selection.
-        logs = {**results, **{f"val/{key}": value for key, value in results.items()}}
-        cases = {}
-        for subject_id, accumulator in case_metrics.items():
-            scores = accumulator.compute()
-            logs.update({f"val/{subject_id}/{key}": value for key, value in scores.items()})
-            cases[subject_id] = {"patch_count": case_patch_counts[subject_id], "metrics": scores}
-            self.logger.info(f"Validation subject={subject_id}: {scores}")
-        self.accelerator.log(logs, step=step)
-        if cases:
-            destination = os.path.join(self.cfg.output_dir, self.cfg.job_name, "validation_metrics")
-            os.makedirs(destination, exist_ok=True)
-            with open(os.path.join(destination, f"step-{step:06d}.json"), "w") as handle:
-                json.dump({"step": step, "aggregate": results, "subjects": cases,
-                           "aggregation": "patch-based; edge overlap may count voxels more than once"},
-                          handle, indent=2)
-        self.model.train()
-        return results
-    
-
-
-
-
-                    
-
