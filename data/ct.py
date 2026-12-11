@@ -104,8 +104,6 @@ class CT3D(BaseDataset):
             samples_per_volume = 16,
             patch_size = (96, 96, 64),
             num_workers = 8,
-            shuffle_subjects = True,
-            shuffle_patches = True,
             **kwargs
         ):
         dataset_dir = kwargs.get("dataset_dir")
@@ -142,16 +140,76 @@ class CT3D(BaseDataset):
             samples_per_volume=samples_per_volume,  # 抽取patch的数量
             sampler=UniformSampler(resolution_3d),  # 抽取patch的分辨率，以供最后拼回去
             num_workers=num_workers,
-            # shuffle_subjects=shuffle_subjects,  # 是否打乱subject的顺序，训练时为True，测试时为False
-            # shuffle_patches=shuffle_patches,    # 是否打乱patch的顺序，
-            shuffle_subjects=True if split == "train" else False,  # 是否打乱subject的顺序，训练时为True，测试时为False
-            shuffle_patches=True if split == "train" else False,   # 是否打乱patch的顺序，训练时为True，测试时为False
+            shuffle_subjects=False,  # 是否打乱subject的顺序，训练时为True，测试时为False
+            shuffle_patches=False,    # 是否打乱patch的顺序，训练时为True，测试时为False
+            # shuffle_subjects=True if split == "train" else False,  # 是否打乱subject的顺序，训练时为True，测试时为False
+            # shuffle_patches=True if split == "train" else False,   # 是否打乱patch的顺序，训练时为True，测试时为False
         )
-    
+
+    # 将长度设定为队列中缓存的patch数 = 病例数 x 每个病例抽取的patch数。便于epoch计算所有的patch
+    def __len__(self):
+        return len(self.queue_set)
         
     def __getitem__(self, index):
         # 不知道是否需要返回affine
         return self.queue_set[index]
+
+# class CT3D_Test(BaseDataset):
+#     def __init__(
+#             self,
+#             queue_length = 16,
+#             samples_per_volume = 16,
+#             patch_size = (96, 96, 64),
+#             num_workers = 8,
+#             **kwargs
+#         ):
+#         dataset_dir = kwargs.get("dataset_dir")
+#         split = kwargs.get("split")
+#         kwargs["dataset_dir"] = os.path.join(dataset_dir, split)
+#         # 继承BaseDataset只起到加载数据集的作用，主要是获取ncct和ccta的路径，不对数据处理
+#         # 
+#         super().__init__(
+#             rgb_subfolder="ncct",
+#             mask_subfolder="ccta",
+#             rgb_name_mode=".nii.gz",
+#             mask_name_mode=".nii.gz",
+#             **kwargs, 
+#         )
+#         resolution_3d = kwargs["resolution"]
+
+#         self.subjects = []
+
+#         for ncct, ccta, file in zip(self.image_filenames, self.mask_filenames, self.base_filenames):
+#             # /data/jzk/CT/data_cba/train/ncct/1079294.nii.gz /data/jzk/CT/data_cba/train/ccta/1079294.nii.gz 1079294
+#             # 也许再加一个affine矩阵
+#             subject = tio.Subject(imgs=tio.ScalarImage(ncct), labels=tio.ScalarImage(ccta), ID=file)
+#             self.subjects.append(subject)
+        
+#         trans = data_transform_3d()
+
+#         # load the augment and norm policy
+#         self.dataset = tio.SubjectsDataset(self.subjects, transform=trans[split])
+
+#         # 从整幅图像中抽取 patch，缓存起来, patch size 就是传入的resolution
+#         self.queue_set = tio.Queue(
+#             subjects_dataset=self.dataset,
+#             max_length=queue_length,                # 队列中最多缓存的patch数
+#             samples_per_volume=samples_per_volume,  # 抽取patch的数量
+#             sampler=UniformSampler(resolution_3d),  # 抽取patch的分辨率，以供最后拼回去
+#             num_workers=num_workers,
+#             shuffle_subjects=False,  # 是否打乱subject的顺序，训练时为True，测试时为False
+#             shuffle_patches=False,    # 是否打乱patch的顺序，训练时为True，测试时为False
+#             # shuffle_subjects=True if split == "train" else False,  # 是否打乱subject的顺序，训练时为True，测试时为False
+#             # shuffle_patches=True if split == "train" else False,   # 是否打乱patch的顺序，训练时为True，测试时为False
+#         )
+
+#     # 将长度设定为队列中缓存的patch数 = 病例数 x 每个病例抽取的patch数。便于epoch计算所有的patch
+#     def __len__(self):
+#         return len(self.queue_set)
+        
+#     def __getitem__(self, index):
+#         # 不知道是否需要返回affine
+#         return self.queue_set[index]
     
 if __name__ == '__main__':
     dataset = CT3D(dataset_dir='/data/jzk/CT/data_cba', split="train", resolution=(256,256,2), seed=42, num_workers=2, queue_length=16, samples_per_volume=16)

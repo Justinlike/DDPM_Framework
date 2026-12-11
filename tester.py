@@ -21,6 +21,7 @@ class Tester(Baser):
         self.cfg = args
 
     def test(self, mode="test"):
+        # latent branch
         if self.cfg.data_range == "latent":
             from latent_evaluater import evaluate_latent_images
             return evaluate_latent_images(

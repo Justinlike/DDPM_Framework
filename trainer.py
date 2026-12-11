@@ -179,3 +179,67 @@ class Trainer(Baser):
         # 相等的情况怎么办？
         else:
             raise("error compare !!! ")
+
+    def evaluate(self, step):
+        val_seed_ls = generate_seed_sequence(self.cfg.seed, len(self.valid_loader))
+        self.model.eval()
+        if not self.accelerator.is_main_process:
+            return {}
+
+        metrics = build_metric(self.cfg, self.accelerator.device)
+        visual = Visualization() if self.cfg.visual else None
+
+        with torch.autocast(self.accelerator.device.type):
+            val_bar = tqdm(self.valid_loader, 
+                           desc="Validation", 
+                           leave=False,
+                           disable=not self.accelerator.is_main_process)
+            # for batch in tqdm(self.valid_loader, desc="Validation", disable=not self.accelerator.is_main_process):
+            # for batch in self.valid_loader:
+            # 对valid_loader的每个batch，使用不同的随机种子进行推理，保证每次推理的随机性一致。
+            for batch in val_bar:
+                seed = val_seed_ls. pop()
+                if seed is None:
+                    generator = None
+                else:
+                    generator = torch.Generator(device=self.accelerator.device)
+                    generator.manual_seed(seed)
+                output = self.forward(batch, require_grad=False, **{"generator": generator})
+                pred, gt = self.postprocess(batch, output)
+
+                metrics.update(pred, gt)
+                if visual is not None:
+                    visual.update(batch["imgs"].cpu(), pred.cpu(), gt.cpu())
+
+        if self.cfg.visual:
+            grid = visual.sample(nrow=self.cfg.nrow)
+            grid = np.clip(grid, 0.0, 1.0)
+            images = Image.fromarray((grid * 255).astype(np.uint8))
+            images.save(os.path.join(self.cfg.output_dir, self.cfg.job_name, "visualization", f"step-{step:06d}.jpg"))
+
+        if self.cfg.visual:
+            imgs_vis = batch["imgs"].detach().cpu()
+            pred_vis = pred.detach().cpu()
+            gt_vis = gt.detach().cpu()
+
+            # 本项目的 3D 数据布局为 [B, C, H, W, Z]
+            if imgs_vis.ndim == 5:
+                z = imgs_vis.shape[-1] // 2
+                imgs_vis = imgs_vis[..., z]
+                pred_vis = pred_vis[..., z]
+                gt_vis = gt_vis[..., z]
+
+            # 输入图像已经是 [0, 1]；
+            # 当前 postprocess 返回的预测和标签为 [-1, 1]
+            pred_vis = ((pred_vis + 1.0) / 2.0).clamp(0, 1)
+            gt_vis = ((gt_vis + 1.0) / 2.0).clamp(0, 1)
+
+            visual.update(imgs_vis, pred_vis, gt_vis)
+
+        results = metrics.compute()
+        self.accelerator.log(results, step=step)
+        self.model.train()
+        return results
+
+        
+    

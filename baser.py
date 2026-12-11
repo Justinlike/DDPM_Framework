@@ -60,6 +60,8 @@ class Baser():
         后处理: 将target限定为[-1, 1]
         output已经在模型中(generate)被限制在[-1, 1]，所以不需要再处理。
         """
+        # print(f"postprocess: {self.model_range}")
+        
         # predicteds = F.softmax(predicteds, dim=-1)
         # predicteds = torch.argmax(predicteds, dim=-1).detach().cpu()
         #predicteds = F.logsigmoid(predicteds).exp().detach().cpu()

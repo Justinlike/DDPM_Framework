@@ -78,7 +78,6 @@ class CT_Latent(BaseDataset):
             "latent_min": float(ccta["latent_min"]),
             "latent_max": float(ccta["latent_max"]),
         }
-
     
 if __name__ == '__main__':
     dataset = CT_Latent(dataset_dir='/data/jzk/CT/data_522', split="train", resolution=(128,128,32), seed=42, num_workers=2,)

@@ -128,7 +128,7 @@ def dorange_inputs(output: torch.Tensor, target: torch.Tensor, datarange: str) -
     elif datarange != "01":
         raise ValueError(
             f"Unsupported datarange: {datarange}. "
-            'Expected "01" or "m11".'
+            'Expected "latent" or "m11".'
         )
 
     # target 越界通常说明数据预处理存在问题，不应静默掩盖。
