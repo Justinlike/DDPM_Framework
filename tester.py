@@ -23,12 +23,21 @@ class Tester(Baser):
     def test(self, mode="test"):
         # latent branch
         if self.cfg.data_range == "latent":
-            from latent_evaluater import evaluate_latent_images
+            from tools.latent_evaluater import evaluate_latent_images
             return evaluate_latent_images(
                 self.model, self.test_dataset, self.cfg,
                 save_images=bool(self.save_results),
+                epoch="test",
             )
-
+        elif self.cfg.data_range == "m11":
+            from tools.full_volume_eval import evaluate_full_volumes
+            return evaluate_full_volumes(
+                self, self.test_dataset.dataset, self.cfg,
+                epoch="test",
+            )
+        else:
+            raise ValueError(f"Unsupported data_range: {self.cfg.data_range}. Expected 'latent' or 'm11'.")
+        
         metrics = build_metric(self.cfg, self.model.device.type)
         self.model.eval()
         with torch.autocast(self.model.device.type):

@@ -1,4 +1,5 @@
 from pathlib import Path
+import gc
 import torch
 from omegaconf import OmegaConf
 from models.vqgan_3d.vqgan import VQGAN
@@ -8,12 +9,36 @@ import numpy as np
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 from torch.utils.data import DataLoader
 
-def load_vqgan(checkpoint_path, device=None, config_path=None):
+AUX_PREFIXES = (
+    "perceptual_model.",
+    "image_discriminator.",
+    "video_discriminator.",
+)
+
+
+def load_vqgan(
+    checkpoint_path,
+    device=None,
+    config_path=None,
+    *,
+    build_aux: bool = False,
+    part: str = "both",
+):
     """
     加载自己的可信 Lightning checkpoint；裸 state_dict 需提供训练配置。
 
     优先使用 checkpoint 中保存的 cfg，不使用当前 YAML 覆盖训练压缩比。
+
+    build_aux=False:
+        inference/export only; skip LPIPS and GAN discriminators.
+    part:
+        "both"   -> keep encoder + decoder
+        "decode" -> keep codebook + post_vq_conv + decoder
+        "encode" -> keep encoder + pre_vq_conv + codebook
     """
+    if part not in {"both", "decode", "encode"}:
+        raise ValueError(f"Unsupported part={part!r}; expected both/decode/encode")
+
     checkpoint = torch.load(Path(checkpoint_path), map_location="cpu", weights_only=False)
     cfg = checkpoint.get("hyper_parameters", {}).get("cfg")
     if cfg is None:
@@ -22,8 +47,31 @@ def load_vqgan(checkpoint_path, device=None, config_path=None):
         cfg = OmegaConf.load(config_path)
     elif isinstance(cfg, dict):
         cfg = OmegaConf.create(cfg)
-    model = VQGAN(cfg)
-    model.load_state_dict(checkpoint.get("state_dict", checkpoint), strict=True)
+
+    state = checkpoint.get("state_dict", checkpoint)
+    if not build_aux:
+        state = {
+            key: value for key, value in state.items()
+            if not key.startswith(AUX_PREFIXES)
+        }
+
+    # Build/load on CPU first. Only the requested core stays in memory.
+    model = VQGAN(cfg, build_aux=build_aux)
+    model.load_state_dict(state, strict=True)
+
+    # Drop unneeded branches before moving the model to the device.
+    if part == "decode":
+        del model.encoder, model.pre_vq_conv
+        model.encoder = None
+        model.pre_vq_conv = None
+    elif part == "encode":
+        del model.decoder, model.post_vq_conv
+        model.decoder = None
+        model.post_vq_conv = None
+
+    del checkpoint, state
+    gc.collect()
+
     model.codebook._need_init = False
     model.eval().requires_grad_(False)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -228,7 +276,12 @@ if __name__ == "__main__":
     #   lr: 3.0e-4
     #   downsample: [2, 4, 4] # D, H, W
     
-    model = load_vqgan(path2, device="cuda:2")
+    model = load_vqgan(
+        path2,
+        device="cuda:2",
+        build_aux=False,
+        part="both",
+    )
     # print(model)
     model.eval()
 

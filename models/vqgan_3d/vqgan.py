@@ -21,7 +21,6 @@ def silu(x):
     return F.silu(x)
     # return x*torch.sigmoid(x)
 
-
 class SiLU(nn.Module):
     def __init__(self):
         super(SiLU, self).__init__()
@@ -29,7 +28,6 @@ class SiLU(nn.Module):
     def forward(self, x):
         return F.silu(x)
         # return silu(x)
-
 
 def hinge_d_loss(logits_real, logits_fake):
     loss_real = torch.mean(F.relu(1. - logits_real))
@@ -46,13 +44,14 @@ def vanilla_d_loss(logits_real, logits_fake):
 
 
 class VQGAN(pl.LightningModule):
-    def __init__(self, cfg):
+    def __init__(self, cfg, build_aux: bool = True):
         super().__init__()
         self.automatic_optimization = False
         self._legacy_optimizer_steps = 0
         if cfg.model.accumulate_grad_batches != 1:
             raise ValueError("Manual VQGAN optimization currently requires accumulate_grad_batches=1")
         self.cfg = cfg
+        self.build_aux = bool(build_aux)
         self.embedding_dim = cfg.model.embedding_dim
         self.n_codes = cfg.model.n_codes
 
@@ -72,18 +71,25 @@ class VQGAN(pl.LightningModule):
                                  no_random_restart=cfg.model.no_random_restart, restart_thres=cfg.model.restart_thres)
 
         self.gan_feat_weight = cfg.model.gan_feat_weight
-        # TODO: Changed batchnorm from sync to normal
-        self.image_discriminator = NLayerDiscriminator(
-            cfg.dataset.image_channels, cfg.model.disc_channels, cfg.model.disc_layers, norm_layer=nn.BatchNorm2d)
-        self.video_discriminator = NLayerDiscriminator3D(
-            cfg.dataset.image_channels, cfg.model.disc_channels, cfg.model.disc_layers, norm_layer=nn.BatchNorm3d)
+        if build_aux:
+            # TODO: Changed batchnorm from sync to normal
+            self.image_discriminator = NLayerDiscriminator(
+                cfg.dataset.image_channels, cfg.model.disc_channels, cfg.model.disc_layers, norm_layer=nn.BatchNorm2d)
+            self.video_discriminator = NLayerDiscriminator3D(
+                cfg.dataset.image_channels, cfg.model.disc_channels, cfg.model.disc_layers, norm_layer=nn.BatchNorm3d)
 
-        if cfg.model.disc_loss_type == 'vanilla':
-            self.disc_loss = vanilla_d_loss
-        elif cfg.model.disc_loss_type == 'hinge':
-            self.disc_loss = hinge_d_loss
+            if cfg.model.disc_loss_type == 'vanilla':
+                self.disc_loss = vanilla_d_loss
+            elif cfg.model.disc_loss_type == 'hinge':
+                self.disc_loss = hinge_d_loss
 
-        self.perceptual_model = LPIPS().eval()
+            self.perceptual_model = LPIPS().eval()
+        else:
+            # Inference/export only: avoid VGG16 and GAN discriminators.
+            self.image_discriminator = None
+            self.video_discriminator = None
+            self.disc_loss = None
+            self.perceptual_model = None
 
         self.image_gan_weight = cfg.model.image_gan_weight
         self.video_gan_weight = cfg.model.video_gan_weight
@@ -114,6 +120,11 @@ class VQGAN(pl.LightningModule):
         return self.decoder(h)
 
     def forward(self, x, optimizer_idx=None, log_image=False):
+        if not self.build_aux:
+            raise RuntimeError(
+                "VQGAN(build_aux=False) only supports encode()/decode(); "
+                "forward/training is disabled."
+            )
         B, C, T, H, W = x.shape
 
         z = self.pre_vq_conv(self.encoder(x))
@@ -285,6 +296,10 @@ class VQGAN(pl.LightningModule):
                  vq_output['commitment_loss'], prog_bar=True)
 
     def configure_optimizers(self):
+        if not self.build_aux:
+            raise RuntimeError(
+                "VQGAN(build_aux=False) is inference-only and has no optimizers."
+            )
         lr = self.cfg.model.lr
         opt_ae = torch.optim.Adam(list(self.encoder.parameters()) +
                                   list(self.decoder.parameters()) +

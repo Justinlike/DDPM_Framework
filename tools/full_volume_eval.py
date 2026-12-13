@@ -9,7 +9,7 @@ from tqdm import tqdm
 from tools import build_metric
 
 @torch.no_grad()
-def evaluate_full_volumes(evaluator, subjects, cfg, report_name):
+def evaluate_full_volumes(evaluator, subjects, cfg, epoch):
     if cfg.dataset_name != "ct3d" or cfg.task != "all":
         raise ValueError("整图评估要求 dataset_name=ct3d, task=all")
     if cfg.data_range != "m11" or evaluator.model_range != "m11":
@@ -23,14 +23,14 @@ def evaluate_full_volumes(evaluator, subjects, cfg, report_name):
     overlap = tuple(int(x) for x in cfg.eval_patch_overlap)
     if len(patch_size) != 3 or len(overlap) != 3:
         raise ValueError("patch_size 和 overlap 必须包含三个维度")
-    if any(p <= 0 or o < 0 or o > p or o % 2 for p, o in zip(patch_size, overlap)):
+    if any(p <= 0 or o < 0 or o >= p or o % 2 for p, o in zip(patch_size, overlap)):
         raise ValueError("重叠量须为非负偶数且小于对应 patch 尺寸")
 
     was_training = evaluator.model.training
     evaluator.model.eval()
     records = []
     try:
-        for index in tqdm(range(len(subjects)), desc=report_name):
+        for index in tqdm(range(len(subjects)), desc=epoch):
             subject = subjects[index]
             subject_id = str(subject["ID"])
             shape = tuple(subject["imgs"].spatial_shape)
@@ -108,7 +108,7 @@ def evaluate_full_volumes(evaluator, subjects, cfg, report_name):
             "summary": summary,
             "subjects": records,
         }
-        (report_dir / f"{report_name}.json").write_text(
+        (report_dir / f"{epoch}.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return summary

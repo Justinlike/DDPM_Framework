@@ -13,6 +13,7 @@ from PIL import Image
 import torchio as tio
 import random
 from tools.full_volume_eval import evaluate_full_volumes
+from tools.latent_evaluater import evaluate_latent_images
 
 class Trainer(Baser):
     def __init__(self, args, accelerator, model, ema_model, train_loader, valid_loader, 
@@ -118,13 +119,10 @@ class Trainer(Baser):
                     loss=loss.item(),
                     mean_loss=epoch_train_loss_sum / max(1, epoch_sample_count),
                 )
-                
-                # self.accelerator.log(logs, step) 会导致覆盖
-                # self.accelerator.log(logs, step=global_step)
 
             self.lr_scheduler.step()
 
-            # === 保存模型频率 ===
+            # ============= 评估模型 =============
             epoch_logs = {
                 "epoch": epoch_num,
                 "train/loss": epoch_train_loss_sum / max(1, epoch_sample_count),
@@ -160,7 +158,7 @@ class Trainer(Baser):
                             f"Best {self.cfg.monitor} at epoch "
                             f"{epoch_num}: {best_score:.4f}"
                         )
-
+            # ============= 保存模型 =============
             if self.accelerator.is_main_process:
                 should_save = (
                     epoch_num >= self.cfg.save_start_epoch
@@ -176,7 +174,7 @@ class Trainer(Baser):
                         loss_scaler=self.lr_scheduler,
                         epoch_name="last",
                     )
-
+                
                 self.accelerator.log(epoch_logs, step=epoch_num)
                 self.logger.info(
                     f"Epoch {epoch_num}/{self.max_epoch}, "
@@ -208,76 +206,99 @@ class Trainer(Baser):
     #     )
     
     def evaluate(self, epoch_num):
-        # 
-        if self.dataset_name == "ct3d_latent":
-            pass
-        elif self.dataset_name == "ct3d":
-            pass
-
-        # eval中如何添加val/loss？ 目前没有添加val/loss，只有val/psnr, val/ssim
-        val_seed_ls = generate_seed_sequence(self.cfg.seed, len(self.valid_loader))
-        self.model.eval()
-        
-        # val_loss_sum = 0.0
-        # val_sample_count = 0
+        # 只在主进程下跑
         
         # 多卡问题待解决
         if not self.accelerator.is_main_process:
             return {}
-
-        metrics = build_metric(self.cfg, self.accelerator.device)
-        visual = Visualization() if self.cfg.visual else None
-
-        with torch.autocast(self.accelerator.device.type):
-            val_bar = tqdm(self.valid_loader, 
-                           desc="Validation", 
-                           leave=False,
-                           disable=not self.accelerator.is_main_process)
-
-            # 对valid_loader的每个batch，使用不同的随机种子进行推理，保证每次推理的随机性一致。
-            for batch in val_bar:
-                seed = val_seed_ls. pop()
-                if seed is None:
-                    generator = None
-                else:
-                    generator = torch.Generator(device=self.accelerator.device)
-                    generator.manual_seed(seed)
-                output = self.forward(batch, require_grad=False, **{"generator": generator})
-                pred, gt = self.postprocess(batch, output)
-
-                metrics.update(pred, gt)
-                if visual is not None:
-                    visual.update(batch["imgs"].cpu(), pred.cpu(), gt.cpu())
-
-        if self.cfg.visual:
-            grid = visual.sample(nrow=self.cfg.nrow)
-            grid = np.clip(grid, 0.0, 1.0)
-            images = Image.fromarray((grid * 255).astype(np.uint8))
-            images.save(os.path.join(self.cfg.output_dir, self.cfg.job_name, "visualization", f"epoch-{epoch_num:06d}.jpg"))
-
-        if self.cfg.visual:
-            imgs_vis = batch["imgs"].detach().cpu()
-            pred_vis = pred.detach().cpu()
-            gt_vis = gt.detach().cpu()
-
-            # 本项目的 3D 数据布局为 [B, C, H, W, Z]
-            if imgs_vis.ndim == 5:
-                z = imgs_vis.shape[-1] // 2
-                imgs_vis = imgs_vis[..., z]
-                pred_vis = pred_vis[..., z]
-                gt_vis = gt_vis[..., z]
-
-            # 输入图像已经是 [0, 1]；
-            # 当前 postprocess 返回的预测和标签为 [-1, 1]
-            pred_vis = ((pred_vis + 1.0) / 2.0).clamp(0, 1)
-            gt_vis = ((gt_vis + 1.0) / 2.0).clamp(0, 1)
-
-            visual.update(imgs_vis, pred_vis, gt_vis)
-
-        results = metrics.compute()
         
-        self.model.train()
-        return results
+        if self.dataset_name == "ct3d_latent":
+
+            metrics = evaluate_latent_images(
+                self.accelerator.unwrap_model(self.model), 
+                self.valid_loader.dataset,  # subjects dataset
+                self.cfg,
+                epoch=epoch_num,
+            )
+            if self.cfg.monitor not in metrics:
+                raise KeyError(f"Configured monitor {self.cfg.monitor!r} missing from latent evaluation metrics")
+            return metrics
+            
+        elif self.dataset_name == "ct3d":
+
+            return evaluate_full_volumes(
+                evaluator=self,
+                subjects=self.valid_loader.dataset.dataset, # subjects dataset
+                cfg=self.cfg,
+                epoch=f"epoch-{epoch_num:04d}",
+            )
+        else:
+            raise NotImplementedError(f"evaluate not implemented for dataset {self.dataset_name}")
+
+        # # eval中如何添加val/loss？ 目前没有添加val/loss，只有val/psnr, val/ssim
+        # val_seed_ls = generate_seed_sequence(self.cfg.seed, len(self.valid_loader))
+        # self.model.eval()
+        
+        # # val_loss_sum = 0.0
+        # # val_sample_count = 0
+        
+        # # 多卡问题待解决
+        # if not self.accelerator.is_main_process:
+        #     return {}
+
+        # metrics = build_metric(self.cfg, self.accelerator.device)
+        # visual = Visualization() if self.cfg.visual else None
+
+        # with torch.autocast(self.accelerator.device.type):
+        #     val_bar = tqdm(self.valid_loader, 
+        #                    desc="Validation", 
+        #                    leave=False,
+        #                    disable=not self.accelerator.is_main_process)
+
+        #     # 对valid_loader的每个batch，使用不同的随机种子进行推理，保证每次推理的随机性一致。
+        #     for batch in val_bar:
+        #         seed = val_seed_ls. pop()
+        #         if seed is None:
+        #             generator = None
+        #         else:
+        #             generator = torch.Generator(device=self.accelerator.device)
+        #             generator.manual_seed(seed)
+        #         output = self.forward(batch, require_grad=False, **{"generator": generator})
+        #         pred, gt = self.postprocess(batch, output)
+
+        #         metrics.update(pred, gt)
+        #         if visual is not None:
+        #             visual.update(batch["imgs"].cpu(), pred.cpu(), gt.cpu())
+
+        # if self.cfg.visual:
+        #     grid = visual.sample(nrow=self.cfg.nrow)
+        #     grid = np.clip(grid, 0.0, 1.0)
+        #     images = Image.fromarray((grid * 255).astype(np.uint8))
+        #     images.save(os.path.join(self.cfg.output_dir, self.cfg.job_name, "visualization", f"epoch-{epoch_num:06d}.jpg"))
+
+        # if self.cfg.visual:
+        #     imgs_vis = batch["imgs"].detach().cpu()
+        #     pred_vis = pred.detach().cpu()
+        #     gt_vis = gt.detach().cpu()
+
+        #     # 本项目的 3D 数据布局为 [B, C, H, W, Z]
+        #     if imgs_vis.ndim == 5:
+        #         z = imgs_vis.shape[-1] // 2
+        #         imgs_vis = imgs_vis[..., z]
+        #         pred_vis = pred_vis[..., z]
+        #         gt_vis = gt_vis[..., z]
+
+        #     # 输入图像已经是 [0, 1]；
+        #     # 当前 postprocess 返回的预测和标签为 [-1, 1]
+        #     pred_vis = ((pred_vis + 1.0) / 2.0).clamp(0, 1)
+        #     gt_vis = ((gt_vis + 1.0) / 2.0).clamp(0, 1)
+
+        #     visual.update(imgs_vis, pred_vis, gt_vis)
+
+        # results = metrics.compute()
+        
+        # self.model.train()
+        # return results
 
         
     

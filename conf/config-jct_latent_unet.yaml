@@ -39,7 +39,7 @@ evaluate: false
 validation_start_steps: 5000 # 10 000
 validation_steps: 200 # 200
 compare: min
-monitor: mse
+monitor: latent_mse
 visual: false     # 训练中可视化
 
 # sample
@@ -92,3 +92,10 @@ latent_eval:
   split: test
   every_n_epochs: 5
   max_subjects: 4
+  # memory: skip LPIPS/GAN aux, keep decode branch only
+  vqgan_build_aux: false
+  vqgan_part: decode
+  # null -> follow the diffusion model device; use e.g. cuda:1 or cpu to offload
+  vqgan_device: null
+  cache_vqgan: true
+  decode_precision: fp16
