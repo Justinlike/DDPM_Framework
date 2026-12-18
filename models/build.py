@@ -8,6 +8,7 @@ from .jct_noise import JCT_noise
 from .jct2d import JCT2D, JCT2D_noise
 from .unet import UNet, WUNet
 from omegaconf import OmegaConf
+from .dit import DiT
 
 def build_model(cfg):
     model_name = cfg.model.lower()
@@ -43,11 +44,20 @@ def build_model(cfg):
         model = JCT(config=None, model=unet, num_timesteps=sample_steps, method=sample_method, clip_out=clip_out)
     elif model_name == "jct_wunet":
         model_kwargs = OmegaConf.to_container(
-                    cfg.model_config,
-                    resolve=True,
-                )
+            cfg.model_config,
+            resolve=True,
+        )
         unet = WUNet(**model_kwargs)
         model = JCT(config=None, model=unet, num_timesteps=sample_steps, method=sample_method, clip_out=clip_out)
+    elif model_name == "jct_dit":
+        model_kwargs = OmegaConf.to_container(
+            cfg.model_config,
+            resolve = True,
+        )
+        dit = DiT(
+            **model_kwargs
+        )
+        model = JCT(config=None, model=dit, num_timesteps=sample_steps, method=sample_method, clip_out=clip_out)
     else:
         raise NotImplementedError(f"{model_name} is not implementde")
     

@@ -39,6 +39,7 @@ class JCT(nn.Module):
             return self.generate(x, **kwargs)
         
     def sample_t(self, n: int, device=None):
+        # n: batch size
         z = torch.randn(n, device=device) * self.P_std + self.P_mean
         return torch.sigmoid(z)
 
@@ -47,6 +48,7 @@ class JCT(nn.Module):
         t = self.sample_t(x.size(0), device=x.device).view(-1, *([1] * (x.ndim - 1)))
 
         # here is ncct
+        # current nosie scale is 1.0
         e = x * self.noise_scale
         # Sample noise and mask is ccta  # gengerate process is add
         # t CCTA + (1-t) NCCT
@@ -89,6 +91,7 @@ class JCT(nn.Module):
             except StopIteration:
                 # 既无参数也无缓冲区，默认返回 CPU
                 return torch.device("cpu")
+            
     @property
     def device(self):
         return self.get_model_device(self.unet)
@@ -167,7 +170,7 @@ class JCT(nn.Module):
         # time_begin = time.time()
         v_pred = self._forward_sample(z, t)
         z_next = z + (t_next - t) * v_pred
-        time_end = time.time()
+        # time_end = time.time()
         # print(f"Time taken for Euler step: {time_end - time_begin:.4f} seconds")
         return z_next
 

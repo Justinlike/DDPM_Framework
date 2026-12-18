@@ -39,13 +39,14 @@ class Baser():
 
             #return {'predicted': imgs.clamp(-10,10)}
 
-        with torch.autocast(imgs.device.type):
-            if require_grad:
-                output = self.model(imgs, labels, **kwargs)
-            else:
-                with torch.no_grad():
-                    #output = self.model(imgs, len_list=samples['imgs_len'])
-                    output = self.model(imgs, **kwargs)
+        # with torch.autocast(imgs.device.type):
+        # 同一由accelerater管理精度
+        if require_grad:
+            output = self.model(imgs, labels, **kwargs)
+        else:
+            with torch.no_grad():
+                #output = self.model(imgs, len_list=samples['imgs_len'])
+                output = self.model(imgs, **kwargs)
 
         return output
     

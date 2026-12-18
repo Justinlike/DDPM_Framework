@@ -15,7 +15,6 @@ from data import *
 from losses import *
 # from trainer import Trainer
 from epoch_trainer import Trainer
-# from patch_trainer import Trainer
 from tester import Tester
 
 import numpy as np
@@ -165,7 +164,7 @@ def main():
     elif accelerator.mixed_precision == "bf16":
         weight_dtype = torch.bfloat16
 
-    model = build_model(cfg).to(accelerator.device).to(weight_dtype)
+    model = build_model(cfg).to(accelerator.device)
     freeze_by_names(model, cfg.freeze_modules)
 
     # -------------------- Optimizer & loss & LR scheduler --------------------
